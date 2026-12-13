@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Showflow.Core/Showflow.Core.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="src/Showflow.Core/Showflow.Core.csproj" />
+  <Project Path="src/Showflow.Storage/Showflow.Storage.csproj" />
+  <Project Path="src/Showflow.App/Showflow.App.csproj" />
+  <Project Path="tests/Showflow.Tests/Showflow.Tests.csproj" />
+</Solution>

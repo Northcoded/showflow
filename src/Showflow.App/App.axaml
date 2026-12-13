@@ -1,0 +1,23 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Showflow.App.App"
+             RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="Background" Value="#141519" />
+      <Setter Property="Foreground" Value="#F5F5F7" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="#7865EE" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Padding" Value="18,12" />
+      <Setter Property="CornerRadius" Value="9" />
+    </Style>
+    <Style Selector="Border.panel">
+      <Setter Property="Background" Value="#22242B" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="20" />
+    </Style>
+  </Application.Styles>
+</Application>

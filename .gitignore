@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+.idea/
+.vs/
+.vscode/
+*.user
+*.suo
+TestResults/
+*.log
+*.showflow/
+.DS_Store

@@ -1,0 +1,51 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Showflow.App.MainWindow"
+        Title="Showflow — Walkthrough Studio"
+        Width="1080" Height="720" MinWidth="780" MinHeight="550">
+  <Grid ColumnDefinitions="236,*">
+    <Border Background="#1C1D23" Padding="24">
+      <StackPanel Spacing="12">
+        <TextBlock Text="showflow." FontSize="29" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,4,0,28"/>
+        <TextBlock Text="STUDIO" Foreground="#8D90A0" FontSize="11" FontWeight="SemiBold" />
+        <Border Background="#302C45" CornerRadius="8" Padding="12">
+          <TextBlock Text="Home" Foreground="#D6CEFF" FontWeight="SemiBold" />
+        </Border>
+        <TextBlock Text="Recordings" Foreground="#A4A7B5" Margin="12,8,0,0"/>
+        <TextBlock Text="Client workspaces" Foreground="#A4A7B5" Margin="12,8,0,0"/>
+        <Border Background="#303138" CornerRadius="8" Padding="12" Margin="0,26,0,0">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Foundation preview" FontWeight="SemiBold"/>
+            <TextBlock Text="Capture and editor features are coming next." TextWrapping="Wrap" FontSize="12" Foreground="#A4A7B5"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </Border>
+    <ScrollViewer Grid.Column="1">
+      <StackPanel Margin="38,34" Spacing="24">
+        <Grid ColumnDefinitions="*,Auto">
+          <StackPanel Spacing="7">
+            <TextBlock Text="Your studio" FontSize="32" FontWeight="Bold"/>
+            <TextBlock Text="Record, explain and deliver beautiful walkthroughs." Foreground="#A4A7B5" FontSize="14"/>
+          </StackPanel>
+          <Button Grid.Column="1" Classes="primary" IsEnabled="False" Content="●  New recording"/>
+        </Grid>
+        <Border Classes="panel">
+          <StackPanel Spacing="10">
+            <TextBlock Text="Welcome to Showflow" FontSize="20" FontWeight="SemiBold"/>
+            <TextBlock Text="This is the working cross-platform application shell. Screen capture, editing and export are not yet available." TextWrapping="Wrap" Foreground="#B8BAC7"/>
+            <TextBlock Text="Next milestone: real Windows and Linux recording." Foreground="#B8A8FF"/>
+          </StackPanel>
+        </Border>
+        <TextBlock Text="Recent recordings" FontSize="19" FontWeight="SemiBold" />
+        <Border Classes="panel">
+          <StackPanel Spacing="9">
+            <TextBlock x:Name="ProjectsText" Text="Loading projects..." Foreground="#B8BAC7"/>
+            <Button x:Name="CreateProjectButton" Content="Create an empty project" HorizontalAlignment="Left" Click="CreateProject_Click"/>
+          </StackPanel>
+        </Border>
+        <TextBlock Text="A private, local-first workspace for software consultants." Foreground="#777B8C" FontSize="12"/>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</Window>
