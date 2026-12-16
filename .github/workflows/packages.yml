@@ -1,0 +1,56 @@
+name: Desktop packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet publish src/Showflow.App -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o dist/windows
+      - shell: pwsh
+        run: Copy-Item dist/windows/Showflow.App.exe Showflow.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Showflow-Windows
+          path: Showflow.exe
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: |
+          dotnet publish src/Showflow.App -c Release -r linux-x64 --self-contained true -o AppDir/usr/bin
+          printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/Showflow.App" "$@"\n' > AppDir/AppRun
+          chmod +x AppDir/AppRun
+          printf '[Desktop Entry]\nName=Showflow\nExec=Showflow.App\nIcon=showflow\nType=Application\nCategories=AudioVideo;\n' > AppDir/showflow.desktop
+          printf '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="24" fill="#7865ee"/><path d="M35 30 L100 64 L35 98 Z" fill="white"/></svg>' > AppDir/showflow.svg
+          curl --fail --location --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage -o appimagetool
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir Showflow.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Showflow-Linux
+          path: Showflow.AppImage
+  release:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="preview-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" dist/Showflow.exe dist/Showflow.AppImage --target "$GITHUB_SHA" --prerelease --title "Showflow preview ${GITHUB_RUN_NUMBER}" --notes "Development preview; recording and editing capabilities may be incomplete. Unsigned x64 packages."
