@@ -15,8 +15,8 @@
         <TextBlock Text="Client workspaces" Foreground="#A4A7B5" Margin="12,8,0,0"/>
         <Border Background="#303138" CornerRadius="8" Padding="12" Margin="0,26,0,0">
           <StackPanel Spacing="6">
-            <TextBlock Text="Foundation preview" FontWeight="SemiBold"/>
-            <TextBlock Text="Capture and editor features are coming next." TextWrapping="Wrap" FontSize="12" Foreground="#A4A7B5"/>
+            <TextBlock Text="Recording review preview" FontWeight="SemiBold"/>
+            <TextBlock Text="Native screen capture is not yet available." TextWrapping="Wrap" FontSize="12" Foreground="#A4A7B5"/>
           </StackPanel>
         </Border>
       </StackPanel>
@@ -28,20 +28,28 @@
             <TextBlock Text="Your studio" FontSize="32" FontWeight="Bold"/>
             <TextBlock Text="Record, explain and deliver beautiful walkthroughs." Foreground="#A4A7B5" FontSize="14"/>
           </StackPanel>
-          <Button Grid.Column="1" Classes="primary" IsEnabled="False" Content="●  New recording"/>
+          <Button Grid.Column="1" x:Name="ImportButton" Classes="primary" Content="Import recording" Click="Import_Click"/>
         </Grid>
         <Border Classes="panel">
           <StackPanel Spacing="10">
             <TextBlock Text="Welcome to Showflow" FontSize="20" FontWeight="SemiBold"/>
-            <TextBlock Text="This is the working cross-platform application shell. Screen capture, editing and export are not yet available." TextWrapping="Wrap" Foreground="#B8BAC7"/>
-            <TextBlock Text="Next milestone: real Windows and Linux recording." Foreground="#B8A8FF"/>
+            <TextBlock Text="Import an existing recording, review it in your system video player and save timestamped chapter markers." TextWrapping="Wrap" Foreground="#B8BAC7"/>
+            <TextBlock Text="Native capture and integrated playback are pending." Foreground="#B8A8FF"/>
           </StackPanel>
         </Border>
         <TextBlock Text="Recent recordings" FontSize="19" FontWeight="SemiBold" />
         <Border Classes="panel">
           <StackPanel Spacing="9">
             <TextBlock x:Name="ProjectsText" Text="Loading projects..." Foreground="#B8BAC7"/>
-            <Button x:Name="CreateProjectButton" Content="Create an empty project" HorizontalAlignment="Left" Click="CreateProject_Click"/>
+            <ListBox x:Name="ProjectsList" MinHeight="100" SelectionChanged="Selection_Changed"/>
+            <Button Content="Open video in system player" Click="Play_Click"/>
+            <TextBlock Text="Chapter markers" FontWeight="SemiBold"/>
+            <Grid ColumnDefinitions="110,*,Auto" ColumnSpacing="8">
+              <TextBox x:Name="MarkerTime" Text="00:00:00" Watermark="HH:MM:SS"/>
+              <TextBox Grid.Column="1" x:Name="MarkerLabel" Watermark="Chapter label"/>
+              <Button Grid.Column="2" x:Name="MarkerButton" Content="Add marker" Click="Marker_Click"/>
+            </Grid>
+            <TextBlock x:Name="MarkersText" TextWrapping="Wrap"/>
           </StackPanel>
         </Border>
         <TextBlock Text="A private, local-first workspace for software consultants." Foreground="#777B8C" FontSize="12"/>
