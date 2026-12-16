@@ -28,6 +28,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - run: |
+          sudo apt-get update && sudo apt-get install -y desktop-file-utils
           dotnet publish src/Showflow.App -c Release -r linux-x64 --self-contained true -o AppDir/usr/bin
           printf '#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/Showflow.App" "$@"\n' > AppDir/AppRun
           chmod +x AppDir/AppRun
