@@ -14,7 +14,7 @@ Last updated: 17 December 2026.
 | # | Step | Linux X11 | Linux Wayland (Bazzite) | Windows |
 |---|---|---|---|---|
 | 1 | Download one file | Tested | Same AppImage | Tested |
-| 2 | Launch | Tested | Needs your hardware | Needs your hardware (only the self-test mode has run) |
+| 2 | Launch | Tested | Needs your hardware | Tested: the window opens. Using it by hand needs your hardware |
 | 3 | Choose a screen or window | Tested | Needs your hardware: the desktop's own dialog | Screen tested; window capture needs your hardware |
 | 4 | Choose a microphone | Tested with a virtual microphone | Same code as X11 | Needs your hardware |
 | 5–7 | Record, stop, save automatically | Tested | Frame capture tested from a PipeWire test source; the full permission flow needs your hardware | Tested without sound |
