@@ -217,7 +217,6 @@ public sealed class PreviewPlayer : IAsyncDisposable
                 current = following ?? StartPictures(s); following = null;
                 // Started early: it decodes its first frames and then waits, at no further cost.
                 if (n + 1 < plan.Count) following = StartPictures(plan[n + 1]);
-                using (current)
                 await using (ct.Register(p => Kill((Process)p!), current))
                     for (var i = 0; ; i++)
                     {
@@ -225,11 +224,11 @@ public sealed class PreviewPlayer : IAsyncDisposable
                         if (!await ReadFrameAsync(current.StandardOutput.BaseStream, raw, ct)) break;
                         await output.WriteAsync((s.At + i / _fps, new(raw, _width, _height, s.From + TimeSpan.FromSeconds(i * s.ClipSpeed * Rate / _fps))), ct);
                     }
-                current = null;
+                End(current); current = null;
             }
         }
         catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException or InvalidOperationException) { }
-        finally { if (following is not null) { Kill(following); following.Dispose(); } output.TryComplete(); }
+        finally { End(current); End(following); output.TryComplete(); }
     }
 
     private Process StartSound(RecordingProject p, Section s)
@@ -269,7 +268,6 @@ public sealed class PreviewPlayer : IAsyncDisposable
                 if (n + 1 < plan.Count) following = StartSound(p, plan[n + 1]);
                 // Exactly as much sound as picture, padded or trimmed, so that nothing drifts over many cuts.
                 var until = (long)Math.Round((s.At + s.Length) * AudioOutput.Rate) * AudioOutput.FrameBytes;
-                using (current)
                 await using (ct.Register(x => Kill((Process)x!), current))
                 {
                     while (written < until)
@@ -279,14 +277,13 @@ public sealed class PreviewPlayer : IAsyncDisposable
                         if (got < want) buffer.AsSpan(got, want - got).Clear();
                         await Add(buffer.AsMemory(0, want)); written += want;
                     }
-                    Kill(current);
                 }
-                current = null;
+                End(current); current = null;
             }
             if (filled > 0) await output.WriteAsync(block.AsMemory(0, filled & ~3).ToArray(), ct);
         }
         catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException or InvalidOperationException) { }
-        finally { if (following is not null) { Kill(following); following.Dispose(); } output.TryComplete(); }
+        finally { End(current); End(following); output.TryComplete(); }
     }
 
     public async ValueTask DisposeAsync()

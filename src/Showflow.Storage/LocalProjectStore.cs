@@ -83,7 +83,9 @@ public sealed class LocalProjectStore
 
     public void Delete(Guid id)
     {
-        if (Directory.Exists(FolderOf(id))) Directory.Delete(FolderOf(id), recursive: true);
+        for (var attempt = 1; Directory.Exists(FolderOf(id)); attempt++)
+            try { Directory.Delete(FolderOf(id), recursive: true); }
+            catch (Exception e) when (attempt < 15 && (e is IOException || e is UnauthorizedAccessException)) { Thread.Sleep(100); } // a virus scanner, say, may have a file open
     }
 
     public async Task<RecordingProject> DuplicateAsync(RecordingProject p)

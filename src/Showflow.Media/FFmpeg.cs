@@ -99,6 +99,15 @@ public static partial class FFmpeg
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 
+    /// <summary>Stops a process and waits until it is gone, because Windows keeps its files locked until then.</summary>
+    public static void End(Process? p)
+    {
+        if (p is null) return;
+        Kill(p);
+        try { p.WaitForExit(3000); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        p.Dispose();
+    }
+
     public static string Summary(string errors)
     {
         var lines = errors.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
