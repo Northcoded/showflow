@@ -34,15 +34,15 @@ public static partial class FFmpeg
     }
 
     /// <summary>The single-file Windows build carries FFmpeg and Whisper inside the EXE; they are unpacked once per version.</summary>
-    internal static string? Unpack(string name)
+    internal static string? Unpack(string name, string subfolder = "")
     {
         using var packed = Assembly.GetEntryAssembly()?.GetManifestResourceStream(name + ".gz");
         if (packed is null) return null;
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Showflow", "runtime",
             Assembly.GetEntryAssembly()!.ManifestModule.ModuleVersionId.ToString("N"));
-        var target = Path.Combine(folder, Exe(name));
+        var target = Path.Combine(folder, subfolder, Exe(name));
         if (File.Exists(target)) return target;
-        Directory.CreateDirectory(folder);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         var temp = target + "." + Guid.NewGuid().ToString("N");
         using (var gz = new GZipStream(packed, CompressionMode.Decompress))
         using (var file = File.Create(temp)) gz.CopyTo(file);

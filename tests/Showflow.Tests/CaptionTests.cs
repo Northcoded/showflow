@@ -22,6 +22,13 @@ public class CaptionTests
     }
 
     [Fact]
+    public void LongCaptionsBreakAtACommaNotInTheMiddleOfAPhrase()
+    {
+        var words = "ask not what your country can do for you, ask what you can do for your country.".Split(' ').Select((t, i) => new SpokenWord(t, S(i * 0.5), S(i * 0.5 + 0.5)));
+        Assert.Equal(["ask not what your country can do for you,", "ask what you can do for your country."], Captions.FromWords(words).Select(c => c.Text));
+    }
+
+    [Fact]
     public void SubtitlesFollowCutsAndSpeed()
     {
         var p = Timeline.RemoveRange(Talk, S(3), S(5));

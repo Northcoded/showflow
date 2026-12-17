@@ -28,7 +28,16 @@ public static class Captions
         {
             var w = raw with { Text = raw.Text.Trim() };
             if (w.Text.Length == 0) continue;
-            if (line.Count > 0 && (w.Start - line[^1].End > Pause || w.End - line[0].Start > MaxLength || Letters() + w.Text.Length > MaxLetters)) Finish();
+            if (line.Count > 0 && w.Start - line[^1].End > Pause) Finish();
+            else if (line.Count > 0 && (w.End - line[0].Start > MaxLength || Letters() + w.Text.Length > MaxLetters))
+            {
+                // Too long: break after the last comma if there is one in a sensible place, else right here.
+                var comma = line.FindLastIndex(x => x.Text[^1] is ',' or ';' or ':') + 1;
+                var rest = comma > line.Count / 3 ? line.GetRange(comma, line.Count - comma) : [];
+                line.RemoveRange(line.Count - rest.Count, rest.Count);
+                Finish();
+                line.AddRange(rest);
+            }
             line.Add(w);
             if (w.Text[^1] is '.' or '?' or '!' or '…' && Letters() > 12) Finish();
             else if (w.Text[^1] is ',' or ';' or ':' && Letters() > MaxLetters * 0.65) Finish();

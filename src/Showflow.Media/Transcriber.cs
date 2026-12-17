@@ -126,10 +126,11 @@ public static class Transcriber
         void Send(Line l) { lock (output) output.WriteLine(JsonSerializer.Serialize(l)); }
         try
         {
-            if (FFmpeg.Unpack("whisper.dll") is { } library)
+            var inside = Path.Combine("runtimes", "win-x64"); // the layout Whisper.net searches for, below the folder of LibraryPath
+            if (FFmpeg.Unpack("whisper.dll", inside) is { } library)
             {
-                foreach (var part in new[] { "ggml-base-whisper.dll", "ggml-cpu-whisper.dll", "ggml-whisper.dll" }) FFmpeg.Unpack(part);
-                RuntimeOptions.LibraryPath = library;
+                foreach (var part in new[] { "ggml-base-whisper.dll", "ggml-cpu-whisper.dll", "ggml-whisper.dll" }) FFmpeg.Unpack(part, inside);
+                RuntimeOptions.LibraryPath = library[..^(inside.Length + "/whisper.dll".Length)] + "whisper.dll";
             }
             var bytes = await File.ReadAllBytesAsync(sound);
             var samples = MemoryMarshal.Cast<byte, float>(bytes).ToArray();
