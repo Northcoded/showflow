@@ -1,0 +1,175 @@
+using Showflow.Core;
+using SkiaSharp;
+
+namespace Showflow.Media;
+
+/// <summary>
+/// Draws one finished frame: the recording, the camera, and the markup. The preview and the export both
+/// call this, which is what makes them match.
+/// </summary>
+public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSample>? cursor = null)
+{
+    private readonly EditorEvent[] _events = project.Events.OrderBy(e => e.Start).ToArray();
+    private static readonly TimeSpan Ripple = TimeSpan.FromMilliseconds(450);
+    private static readonly SKTypeface Font = SKTypeface.FromFamilyName(null, SKFontStyle.Bold) ?? SKTypeface.Default;
+
+    public CameraView ViewAt(TimeSpan t) => Camera.At(_events, t, cursor);
+
+    /// <summary>True when the recorded frame can be used exactly as it is.</summary>
+    public bool IsUntouched(TimeSpan t) => ViewAt(t).IsFull && !_events.Any(e => Visible(e, t));
+    private bool Visible(EditorEvent e, TimeSpan t) => e switch
+    {
+        AnnotationEvent a => a.IsActiveAt(t),
+        ClickEvent c => project.ShowClicks && t >= c.Start && t < c.Start + Ripple,
+        _ => false
+    };
+
+    public void Draw(SKCanvas canvas, SKBitmap source, int width, int height, TimeSpan t, bool ignoreZoom = false, Guid? withoutFade = null)
+    {
+        var view = ignoreZoom ? CameraView.Full : ViewAt(t);
+        canvas.Save();
+        // Everything is drawn in output pixels of the un-zoomed picture, then the camera is applied to all of it.
+        canvas.Scale((float)view.Scale);
+        canvas.Translate((float)(-(view.X - 0.5 / view.Scale) * width), (float)(-(view.Y - 0.5 / view.Scale) * height));
+        var full = new SKRect(0, 0, width, height);
+        using (var paint = new SKPaint { FilterQuality = source.Width > width * view.Scale * 1.01 ? SKFilterQuality.Medium : SKFilterQuality.Low, BlendMode = SKBlendMode.Src })
+            canvas.DrawBitmap(source, full, paint);
+
+        // Redactions first, so that boxes and labels can sit on top of them.
+        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.IsRedaction && a.IsActiveAt(t))) DrawRedaction(canvas, source, a, width, height);
+        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.Shape == AnnotationShape.Spotlight && a.IsActiveAt(t))) DrawShape(canvas, a, width, height, t, a.Id != withoutFade);
+        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => !a.IsRedaction && a.Shape != AnnotationShape.Spotlight && a.IsActiveAt(t))) DrawShape(canvas, a, width, height, t, a.Id != withoutFade);
+        if (project.ShowClicks)
+            foreach (var c in _events.OfType<ClickEvent>().Where(c => Visible(c, t)))
+            {
+                var p = (float)((t - c.Start) / Ripple);
+                using var ring = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = height * 0.004f, Color = SKColor.Parse("#FFC83D").WithAlpha((byte)(230 * (1 - p))) };
+                canvas.DrawCircle((float)(c.X * width), (float)(c.Y * height), height * (0.008f + 0.03f * p), ring);
+            }
+        canvas.Restore();
+    }
+
+    public static SKRect RectOf(AnnotationEvent a, float w, float h)
+    {
+        var r = new SKRect((float)(a.X * w), (float)(a.Y * h), (float)((a.X + a.Width) * w), (float)((a.Y + a.Height) * h));
+        return r.Standardized;
+    }
+
+    private static void DrawRedaction(SKCanvas canvas, SKBitmap source, AnnotationEvent a, int w, int h)
+    {
+        // Grow to whole pixels so no sliver of the original shows at the edge. Redactions never fade.
+        var r = RectOf(a, w, h); r = new SKRect(MathF.Floor(r.Left), MathF.Floor(r.Top), MathF.Ceiling(r.Right), MathF.Ceiling(r.Bottom));
+        if (a.Shape == AnnotationShape.Mask)
+        {
+            using var solid = new SKPaint { Color = ColorOf(a) };
+            canvas.DrawRect(r, solid);
+            return;
+        }
+        float sx = (float)source.Width / w, sy = (float)source.Height / h;
+        var from = SKRectI.Ceiling(new SKRect(r.Left * sx, r.Top * sy, r.Right * sx, r.Bottom * sy));
+        if (!from.IntersectsWith(new SKRectI(0, 0, source.Width, source.Height))) return;
+        from.Intersect(new SKRectI(0, 0, source.Width, source.Height));
+        var block = Math.Max(4, source.Height / (a.Shape == AnnotationShape.Blur ? 54 : 45));
+        // Both styles first throw the detail away by averaging big blocks; blur then smooths the blocks.
+        using var small = new SKBitmap(Math.Max(1, from.Width / block), Math.Max(1, from.Height / block), SKColorType.Bgra8888, SKAlphaType.Opaque);
+        using var region = new SKBitmap();
+        if (!source.ExtractSubset(region, from)) return;
+        Average(region, small);
+        using var paint = new SKPaint { FilterQuality = a.Shape == AnnotationShape.Blur ? SKFilterQuality.High : SKFilterQuality.None };
+        canvas.Save();
+        canvas.ClipRect(r);
+        canvas.DrawBitmap(small, r, paint);
+        canvas.Restore();
+    }
+
+    private static unsafe void Average(SKBitmap from, SKBitmap to)
+    {
+        var src = (byte*)from.GetPixels(); var dst = (byte*)to.GetPixels();
+        for (var y = 0; y < to.Height; y++)
+            for (var x = 0; x < to.Width; x++)
+            {
+                int x0 = x * from.Width / to.Width, x1 = Math.Max(x0 + 1, (x + 1) * from.Width / to.Width);
+                int y0 = y * from.Height / to.Height, y1 = Math.Max(y0 + 1, (y + 1) * from.Height / to.Height);
+                long b = 0, g = 0, r = 0; var n = (x1 - x0) * (y1 - y0);
+                for (var j = y0; j < y1; j++)
+                {
+                    var p = src + j * from.RowBytes + x0 * 4;
+                    for (var i = x0; i < x1; i++, p += 4) { b += p[0]; g += p[1]; r += p[2]; }
+                }
+                var o = dst + y * to.RowBytes + x * 4;
+                o[0] = (byte)(b / n); o[1] = (byte)(g / n); o[2] = (byte)(r / n); o[3] = 255;
+            }
+    }
+
+    private static SKColor ColorOf(AnnotationEvent a) => SKColor.TryParse(a.Color, out var c) ? c : SKColors.Red;
+
+    private static void DrawShape(SKCanvas canvas, AnnotationEvent a, int w, int h, TimeSpan t, bool fades)
+    {
+        const double fade = 0.18;
+        var alpha = a.Animate && fades ? Math.Clamp(Math.Min((t - a.Start).TotalSeconds, (a.End - t).TotalSeconds) / fade + 0.15, 0, 1) : 1;
+        var opacity = (byte)Math.Round(255 * alpha);
+        var color = ColorOf(a).WithAlpha(opacity);
+        var line = (float)(a.Thickness * h / 1080);
+        var r = RectOf(a, w, h);
+        using var stroke = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = line, Color = color, StrokeJoin = SKStrokeJoin.Round, StrokeCap = SKStrokeCap.Round };
+        using var fill = new SKPaint { IsAntialias = true, Color = color };
+        switch (a.Shape)
+        {
+            case AnnotationShape.Rectangle: canvas.DrawRoundRect(r, line, line, stroke); break;
+            case AnnotationShape.Circle: canvas.DrawOval(r, stroke); break;
+            case AnnotationShape.Arrow:
+                var from = new SKPoint((float)(a.X * w), (float)(a.Y * h));
+                var to = new SKPoint((float)((a.X + a.Width) * w), (float)((a.Y + a.Height) * h));
+                var d = to - from; var length = d.Length;
+                if (length < 1) break;
+                d = new SKPoint(d.X / length, d.Y / length);
+                var head = Math.Min(length, line * 4.5f);
+                var neck = new SKPoint(to.X - d.X * head, to.Y - d.Y * head);
+                stroke.StrokeCap = SKStrokeCap.Butt;
+                canvas.DrawLine(from, new SKPoint(neck.X + d.X, neck.Y + d.Y), stroke);
+                using (var path = new SKPath())
+                {
+                    path.MoveTo(to); path.LineTo(neck.X - d.Y * head * 0.6f, neck.Y + d.X * head * 0.6f); path.LineTo(neck.X + d.Y * head * 0.6f, neck.Y - d.X * head * 0.6f); path.Close();
+                    canvas.DrawPath(path, fill);
+                }
+                break;
+            case AnnotationShape.Spotlight:
+                using (var outside = new SKPath { FillType = SKPathFillType.EvenOdd })
+                {
+                    outside.AddRect(new SKRect(-w, -h, 2 * w, 2 * h)); outside.AddRoundRect(r, h * 0.01f, h * 0.01f);
+                    fill.Color = new SKColor(0, 0, 0, (byte)(165 * alpha));
+                    canvas.DrawPath(outside, fill);
+                }
+                break;
+            case AnnotationShape.Step:
+                var radius = Math.Max(Math.Min(r.Width, r.Height) / 2, h * 0.012f);
+                canvas.DrawCircle(r.MidX, r.MidY, radius, fill);
+                DrawText(canvas, string.IsNullOrWhiteSpace(a.Text) ? "1" : a.Text, r.MidX, r.MidY, radius * 1.2f, ReadableOn(color).WithAlpha(opacity), center: true);
+                break;
+            case AnnotationShape.Text:
+                DrawLabel(canvas, a, r, color, opacity);
+                break;
+        }
+    }
+
+    private static SKColor ReadableOn(SKColor c) => c.Red * 0.299 + c.Green * 0.587 + c.Blue * 0.114 > 150 ? SKColors.Black : SKColors.White;
+
+    /// <summary>A filled label; the text is as large as fits inside the drawn box.</summary>
+    private static void DrawLabel(SKCanvas canvas, AnnotationEvent a, SKRect r, SKColor color, byte opacity)
+    {
+        var lines = (string.IsNullOrWhiteSpace(a.Text) ? "Text" : a.Text).Split('\n');
+        using var background = new SKPaint { IsAntialias = true, Color = color };
+        canvas.DrawRoundRect(r, r.Height * 0.12f, r.Height * 0.12f, background);
+        using var measure = new SKPaint { Typeface = Font, TextSize = 100 };
+        var widest = Math.Max(1, lines.Max(measure.MeasureText));
+        var size = Math.Min(r.Height * 0.8f / (lines.Length * 1.2f), r.Width * 0.9f * 100 / widest);
+        for (var i = 0; i < lines.Length; i++)
+            DrawText(canvas, lines[i], r.MidX, r.MidY + (i - (lines.Length - 1) / 2f) * size * 1.2f, size, ReadableOn(color).WithAlpha(opacity), center: true);
+    }
+
+    private static void DrawText(SKCanvas canvas, string text, float x, float y, float size, SKColor color, bool center)
+    {
+        using var paint = new SKPaint { Typeface = Font, TextSize = size, IsAntialias = true, SubpixelText = true, Color = color, TextAlign = center ? SKTextAlign.Center : SKTextAlign.Left };
+        canvas.DrawText(text, x, y - (paint.FontMetrics.Ascent + paint.FontMetrics.Descent) / 2, paint);
+    }
+}

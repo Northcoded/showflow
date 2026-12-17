@@ -1,0 +1,156 @@
+using Showflow.Core;
+using Showflow.Media.Capture;
+using Showflow.Media.Playback;
+using Showflow.Storage;
+using SkiaSharp;
+
+namespace Showflow.Media;
+
+/// <summary>
+/// "Showflow --self-test": records this computer's screen for a few seconds and takes the result all the way to
+/// an exported video, checking actual pixels. The release workflow runs it on the packaged EXE and AppImage.
+/// </summary>
+public static class SelfTest
+{
+    public static async Task<int> RunAsync(string folder, bool requireAudio)
+    {
+        Directory.CreateDirectory(folder);
+        var log = new StringWriter();
+        var failures = 0;
+        void Say(string s) { Console.WriteLine(s); log.WriteLine(s); }
+        void Check(bool ok, string what) { Say($"{(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) failures++; }
+        try
+        {
+            Say((await FFmpeg.DescribeAsync("-version")).Split('\n')[0] + " at " + FFmpeg.Executable);
+            var store = new LocalProjectStore(Path.Combine(folder, "projects"));
+            var sources = CaptureSources.List();
+            foreach (var x in sources) Say($"      source: {x.Kind} {x.Name}");
+            IReadOnlyList<AudioDevice> audio = [];
+            try { audio = await CaptureSources.ListAudioAsync(); } catch (Exception e) { Say("      no audio devices: " + e.Message); }
+            foreach (var x in audio) Say($"      audio: {x.Id} | {x.Name}{(x.IsDefault ? " (default)" : "")}{(x.IsSystemAudio ? " [system]" : "")}");
+            Check(sources.Count > 0, "a screen can be chosen");
+            var mic = audio.FirstOrDefault(a => a is { IsSystemAudio: false, IsDefault: true }) ?? audio.FirstOrDefault(a => !a.IsSystemAudio);
+            var system = audio.FirstOrDefault(a => a is { IsSystemAudio: true, IsDefault: true });
+            if (requireAudio) Check(mic is not null && system is not null, "a microphone and system audio can be chosen");
+
+            using var recorder = new Recorder(store);
+            recorder.Interrupted += (_, why) => Say("      INTERRUPTED: " + why);
+            await recorder.StartAsync(new RecordingOptions(sources.First(x => x.Kind == SourceKind.Monitor)) { Microphone = mic, SystemAudio = system });
+            Say("      capture method: " + recorder.Backend);
+            await Task.Delay(2500);
+            recorder.AddMarker("Open the settings");
+            await recorder.PauseAsync();
+            var paused = recorder.Elapsed;
+            await Task.Delay(1500);
+            Check(recorder.Elapsed == paused, "the timer stands still while paused");
+            await recorder.ResumeAsync();
+            await Task.Delay(3000);
+            var elapsed = recorder.Elapsed;
+            var p = await recorder.StopAsync();
+            var media = store.MediaPath(p)!;
+            Say($"      recorded {p.Width}x{p.Height} at {p.FrameRate} fps, {p.Duration.TotalSeconds:0.00} s, {p.AudioTracks.Count} sound tracks");
+            Check(p.Duration.TotalSeconds > 4 && Math.Abs((p.Duration - elapsed).TotalSeconds) < 1, $"length matches the timer ({elapsed.TotalSeconds:0.00} s)");
+            Check(p.AudioTracks.Count == (mic is null ? 0 : 1) + (system is null ? 0 : 1), "each sound source has its own track");
+            foreach (var t in p.AudioTracks)
+            {
+                var peaks = await MediaAnalysis.WaveformAsync(media, t.StreamIndex);
+                Check(Math.Abs(peaks.Length / (double)MediaAnalysis.PeaksPerSecond - p.Duration.TotalSeconds) < 0.4, $"“{t.Name}” is as long as the picture ({peaks.Length / (double)MediaAnalysis.PeaksPerSecond:0.00} s)");
+                // The test sound is continuous. Each part may begin with a moment of silence while the device opens.
+                if (requireAudio) Check(peaks.Skip(25).Count(x => x < 0.02) < 25, $"“{t.Name}” has no missing sound ({peaks.Skip(25).Count(x => x < 0.02) * 20} ms quiet)");
+                if (requireAudio) Check(peaks.Skip(50).Count(x => x > 0.05) > peaks.Length / 2, $"“{t.Name}” is not silent");
+            }
+
+            // A power cut: the files as they are in the middle of a recording, without any of the normal ending.
+            await recorder.StartAsync(new RecordingOptions(sources.First(x => x.Kind == SourceKind.Monitor)) { Microphone = mic });
+            await Task.Delay(4000);
+            var live = (await store.ListAsync()).First(x => x.State == ProjectState.Recording);
+            Check((await Recorder.RecoverAsync(store)).Count == 0, "a recording in progress is left alone by recovery");
+            var crashed = new LocalProjectStore(Path.Combine(folder, "crashed"));
+            Directory.CreateDirectory(crashed.FolderOf(live.Id));
+            foreach (var f in Directory.GetFiles(store.FolderOf(live.Id)).Where(f => !f.EndsWith(".lock"))) File.Copy(f, Path.Combine(crashed.FolderOf(live.Id), Path.GetFileName(f)));
+            store.Delete((await recorder.StopAsync()).Id);
+            var recovered = await Recorder.RecoverAsync(crashed);
+            Check(recovered is [{ Error: null }] && recovered[0].Project.Duration.TotalSeconds > 2, $"an interrupted recording is recovered ({(recovered.Count > 0 ? recovered[0].Project.Duration.TotalSeconds : 0):0.0} s of about 4)");
+
+            // Steps 8-9: play and scrub.
+            await using (var player = new PreviewPlayer(p, media))
+            {
+                var times = new List<TimeSpan>();
+                player.FrameReady += f => { lock (times) times.Add(f.Time); };
+                player.Play(); await Task.Delay(2200); await player.PauseAsync();
+                var at = player.Position.TotalSeconds;
+                Check(at is > 1.2 and < 2.4 && times.Count > 25, $"plays in the app ({times.Count} frames, reached {at:0.00} s{(player.HasSound ? "" : ", no sound device")})");
+                times.Clear();
+                await player.SeekAsync(TimeSpan.FromSeconds(3)); await Task.Delay(1500);
+                Check(times.Count == 1 && times[0] == TimeSpan.FromSeconds(3), "scrubs to a chosen moment");
+            }
+
+            // Steps 10-13: marker, red box from 1 s to 2 s, a privacy mask, a zoom, and one cut.
+            TimeSpan S(double x) => TimeSpan.FromSeconds(x);
+            var box = new AnnotationEvent { Start = S(1), Duration = S(1), X = 0.25, Y = 0.25, Width = 0.5, Height = 0.5, Color = "#FF0000", Thickness = 20, Animate = false };
+            p = p with { Events = [.. p.Events, new MarkerEvent { Start = S(1.5), Label = "Second; step = #2" }, box,
+                new AnnotationEvent { Shape = AnnotationShape.Mask, Start = S(0), Duration = S(1), X = 0, Y = 0, Width = 0.2, Height = 0.2, Color = "#00FF00" },
+                new ZoomEvent { Start = S(1.2), Duration = S(0.7), Scale = 2, EaseSeconds = 0.1 }] };
+            var first = p.Events.OfType<MarkerEvent>().First().Start; // cut after the live marker, which must survive
+            p = Timeline.RemoveRange(p, first + S(0.5), first + S(1.5));
+            p = p with { Export = p.Export with { Quality = ExportQuality.High } };
+            await store.SaveAsync(p);
+            var before = await HashAsync(media);
+
+            // Steps 14-15: reopen, export, and look at the result.
+            var reopened = (await store.LoadAsync(p.Id))!;
+            Check(reopened.Events.SequenceEqual(p.Events) && reopened.Clips.SequenceEqual(p.Clips), "the saved project reopens with every edit");
+            var mp4 = Path.Combine(folder, "export.mp4");
+            await Exporter.ExportAsync(reopened, media, null, mp4);
+            var info = await FFmpeg.ProbeAsync(mp4);
+            Check(Math.Abs((info.Duration - Timeline.OutputDuration(p)).TotalSeconds) < 0.1 && info.Width == p.Width, $"MP4 is {info.Duration.TotalSeconds:0.00} s long after the cut (expected {Timeline.OutputDuration(p).TotalSeconds:0.00} s)");
+            Check((info.Audio.Count == 1) == (p.AudioTracks.Count > 0), "MP4 has the mixed sound");
+            var text = await FFmpeg.DescribeAsync("-i", mp4);
+            Check(text.Contains("Second; step = #2") && text.Contains("Open the settings"), "MP4 has the chapters");
+            async Task<SKColor> Pixel(double t, double x, double y)
+            {
+                var raw = (await Frames.GrabAsync(mp4, S(t), p.Width, p.Height, info.Duration))!;
+                var i = ((int)(y * (p.Height - 1)) * p.Width + (int)(x * (p.Width - 1))) * 4;
+                return new SKColor(raw[i + 2], raw[i + 1], raw[i]);
+            }
+            static bool Red(SKColor c) => c.Red > 200 && c.Green < 70 && c.Blue < 70;
+            static bool Green(SKColor c) => c.Green > 200 && c.Red < 70 && c.Blue < 70;
+            Check(!Red(await Pixel(0.9, 0.25, 0.5)), "no red box just before it should appear");
+            Check(Red(await Pixel(1.1, 0.25, 0.5)), "red box is there when it should be");
+            Check(!Red(await Pixel(2.1, 0.25, 0.5)), "red box is gone afterwards");
+            Check(Red(await Pixel(1.55, 0.0, 0.5)) && !Red(await Pixel(1.55, 0.25, 0.5)), "the zoom enlarges the picture and the box together");
+            Check(Green(await Pixel(0, 0.1, 0.1)) && Green(await Pixel(0.95, 0.1, 0.1)) && !Green(await Pixel(1.05, 0.1, 0.1)), "the privacy mask covers exactly its time range");
+
+            foreach (var (format, name) in new[] { (ExportFormat.WebM, "export.webm"), (ExportFormat.Gif, "export.gif") })
+            {
+                await Exporter.ExportAsync(p with { Export = new() { Format = format, Height = 360 } }, media, null, Path.Combine(folder, name));
+                Check((await FFmpeg.ProbeAsync(Path.Combine(folder, name))).Height == 360, $"{format} export works");
+            }
+            using (var cancel = new CancellationTokenSource(300))
+            {
+                var partial = Path.Combine(folder, "cancelled.mp4");
+                try { await Exporter.ExportAsync(p, media, null, partial, null, cancel.Token); } catch (OperationCanceledException) { }
+                Check(!File.Exists(partial) && Directory.GetFiles(folder, ".cancelled*").Length == 0, "a cancelled export leaves nothing behind");
+            }
+            Check(await GuideWriter.WriteAsync(p, media, null, Path.Combine(folder, "guide")) == 2, "the step-by-step guide is written");
+            Check(await HashAsync(media) == before, "the original recording was not changed");
+            Check(await HardwareEncoder.FindAsync() is var hw, $"GPU encoder: {hw?.Name ?? "none here, using software"}");
+
+            var package = Path.Combine(folder, "test.showflow");
+            await store.ExportPackageAsync(p, package);
+            var other = new LocalProjectStore(Path.Combine(folder, "other"));
+            var copy = await other.ImportPackageAsync(package);
+            Check(copy.Events.SequenceEqual(p.Events) && File.Exists(other.MediaPath(copy)), "a .showflow file opens on another computer");
+        }
+        catch (Exception e) { Say("FAIL  " + e); failures++; }
+        Say(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECKS FAILED");
+        await File.WriteAllTextAsync(Path.Combine(folder, "self-test.log"), log.ToString());
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static async Task<string> HashAsync(string f)
+    {
+        await using var s = File.OpenRead(f);
+        return Convert.ToHexString(await System.Security.Cryptography.SHA256.HashDataAsync(s));
+    }
+}

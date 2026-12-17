@@ -1,6 +1,9 @@
 <Solution>
   <Project Path="src/Showflow.Core/Showflow.Core.csproj" />
   <Project Path="src/Showflow.Storage/Showflow.Storage.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/Showflow.Media/Showflow.Media.csproj" />
+  </Folder>
   <Project Path="src/Showflow.App/Showflow.App.csproj" />
   <Project Path="tests/Showflow.Tests/Showflow.Tests.csproj" />
 </Solution>

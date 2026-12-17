@@ -1,0 +1,103 @@
+using Showflow.Core;
+using Showflow.Media;
+using Showflow.Media.Capture;
+using SkiaSharp;
+using Xunit;
+
+namespace Showflow.Tests;
+
+public class MediaTests
+{
+    private static TimeSpan S(double s) => TimeSpan.FromSeconds(s);
+
+    [Fact]
+    public void ReadsWhatFFmpegSaysAboutAFile()
+    {
+        var info = FFmpeg.ParseInfo("""
+            Input #0, matroska,webm, from 'recording.mkv':
+              Duration: 00:01:05.50, start: 0.000000, bitrate: 1567 kb/s
+              Stream #0:0: Video: h264 (High), yuv420p(tv, bt709, progressive), 2560x1440 [SAR 1:1 DAR 16:9], 30 fps, 30 tbr, 1k tbn (default)
+              Stream #0:1: Audio: pcm_s16le, 48000 Hz, 1 channels, s16, 768 kb/s (default)
+                Metadata:
+                  title           : Microphone
+              Stream #0:2: Audio: pcm_s16le, 48000 Hz, 2 channels, s16, 1536 kb/s
+                Metadata:
+                  title           : System audio
+            """.Replace("\r", ""));
+        Assert.Equal((S(65.5), 2560, 1440, 30d), (info.Duration, info.Width, info.Height, info.FrameRate));
+        Assert.Equal(["Microphone", "System audio"], info.Audio.Select(a => a.Title));
+    }
+
+    [Fact]
+    public void SidewaysPhoneVideosSwapWidthAndHeight()
+    {
+        var info = FFmpeg.ParseInfo("  Duration: 00:00:05.00, start: 0\n  Stream #0:0(und): Video: hevc (Main), yuv420p, 1920x1080, 30 fps\n    Side data:\n      displaymatrix: rotation of -90.00 degrees\n");
+        Assert.Equal((1080, 1920), (info.Width, info.Height));
+    }
+
+    [Fact]
+    public void TellsMicrophonesFromComputerSound()
+    {
+        var found = CaptureSources.ParsePulse("Auto-detected sources for pulse:\n  alsa_output.usb.monitor [Monitor of USB Headset] (none)\n* alsa_input.usb-Blue [Yeti [2]] (audio)\n");
+        Assert.Equal("@DEFAULT_MONITOR@", found[0].Id);
+        Assert.Contains(found, d => d is { Id: "alsa_input.usb-Blue", Name: "Yeti [2]", IsDefault: true, IsSystemAudio: false });
+        Assert.Contains(found, d => d is { Name: "USB Headset", IsSystemAudio: true });
+    }
+
+    [Fact]
+    public void ChaptersFollowTheCutsAndAreEscaped()
+    {
+        var p = new RecordingProject { Title = "A=B", Duration = S(10), Events = [new MarkerEvent { Start = S(6), Label = "Save; done" }, new MarkerEvent { Start = S(3), Label = "cut away" }] };
+        p = Timeline.RemoveRange(p, S(2), S(4));
+        var text = Exporter.ChapterMetadata(p, S(8));
+        Assert.Contains("title=A\\=B", text);
+        Assert.Contains("START=0\nEND=4000\ntitle=Start", text);
+        Assert.Contains("START=4000\nEND=8000\ntitle=Save\\; done", text);
+        Assert.DoesNotContain("cut away", text);
+    }
+
+    private static unsafe SKBitmap Render(AnnotationEvent a, double t)
+    {
+        // A fine checkerboard stands in for text: any readable trace of it shows up as strong contrast.
+        var source = new SKBitmap(new SKImageInfo(320, 180, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        for (var y = 0; y < 180; y++) for (var x = 0; x < 320; x++) source.SetPixel(x, y, (x + y) % 2 == 0 ? SKColors.Black : SKColors.White);
+        var result = new SKBitmap(source.Info);
+        using var canvas = new SKCanvas(result);
+        new Compositor(new RecordingProject { Width = 320, Height = 180, Duration = S(10), Events = [a] }).Draw(canvas, source, 320, 180, S(t));
+        return result;
+    }
+
+    [Theory]
+    [InlineData(AnnotationShape.Mask)] [InlineData(AnnotationShape.Blur)] [InlineData(AnnotationShape.Pixelate)]
+    public void RedactionsHideEverythingFromTheirFirstFrameToTheirLast(AnnotationShape shape)
+    {
+        var a = new AnnotationEvent { Shape = shape, Start = S(1), Duration = S(2), X = 0.251, Y = 0.251, Width = 0.5, Height = 0.5, Color = "#000000" };
+        foreach (var t in new[] { 1, 2, 2.999 })
+        {
+            using var b = Render(a, t);
+            for (var y = 46; y < 135; y++)
+                for (var x = 81; x < 240; x++)
+                    Assert.True(Math.Abs(b.GetPixel(x, y).Red - b.GetPixel(x + 1, y).Red) < 40, $"detail visible at {x},{y} at {t} s");
+        }
+        using var after = Render(a, 3);
+        Assert.Equal(255, Math.Abs(after.GetPixel(160, 90).Red - after.GetPixel(161, 90).Red));
+    }
+
+    [Fact]
+    public void BoxesAreDrawnOnlyWhileActive()
+    {
+        var a = new AnnotationEvent { Start = S(1), Duration = S(1), X = 0.25, Y = 0.25, Width = 0.5, Height = 0.5, Color = "#FF0000", Thickness = 30, Animate = false };
+        using var during = Render(a, 1.5); using var before = Render(a, 0.99);
+        Assert.Equal(new SKColor(255, 0, 0), during.GetPixel(80, 90));
+        Assert.NotEqual(new SKColor(255, 0, 0), before.GetPixel(80, 90));
+    }
+
+    [Fact]
+    public void SilencesLeaveAMarginAroundSpeech()
+    {
+        var peaks = new float[500]; // 10 s
+        for (var i = 0; i < 500; i++) peaks[i] = i is >= 100 and < 200 or >= 220 and < 300 ? 0.5f : 0;
+        var found = MediaAnalysis.Silences(peaks);
+        Assert.Equal([(S(0), S(1.75)), (S(6.25), S(10))], found); // the 0.4 s pause between words is kept
+    }
+}

@@ -1,4 +1,6 @@
+using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Showflow.Core;
 
@@ -17,48 +19,127 @@ public sealed class LocalProjectStore
     public LocalProjectStore(string? rootDirectory = null)
     {
         RootDirectory = rootDirectory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create),
             "Showflow", "Projects");
     }
 
+    public string FolderOf(Guid id) => Path.Combine(RootDirectory, id.ToString("N"));
+    public string? MediaPath(RecordingProject p) =>
+        p.ScreenRecording is null ? null : Path.Combine(FolderOf(p.Id), Path.GetFileName(p.ScreenRecording));
+
     public async Task<string> SaveAsync(RecordingProject project, CancellationToken cancellationToken = default)
     {
-        Directory.CreateDirectory(RootDirectory);
-        string folder = Path.Combine(RootDirectory, project.Id.ToString("N"));
+        var folder = FolderOf(project.Id);
         Directory.CreateDirectory(folder);
-        string path = Path.Combine(folder, "project.json");
-        string tempPath = Path.Combine(folder, "project.json.tmp");
-
-        var json = JsonSerializer.Serialize(project, JsonOptions);
-        await File.WriteAllTextAsync(tempPath, json, cancellationToken);
-        File.Move(tempPath, path, overwrite: true);
+        var path = Path.Combine(folder, "project.json");
+        // A unique name, so that two overlapping saves cannot write into the same temporary file.
+        var temp = Path.Combine(folder, $"project.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
+            {
+                await JsonSerializer.SerializeAsync(stream, project with { SchemaVersion = RecordingProject.CurrentSchema }, JsonOptions, cancellationToken);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
         return path;
     }
 
     public async Task<RecordingProject?> LoadAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        string path = Path.Combine(RootDirectory, id.ToString("N"), "project.json");
-        if (!File.Exists(path)) return null;
-        var json = await File.ReadAllTextAsync(path, cancellationToken);
-        return JsonSerializer.Deserialize<RecordingProject>(json, JsonOptions);
+        var path = Path.Combine(FolderOf(id), "project.json");
+        return File.Exists(path) ? Read(await File.ReadAllTextAsync(path, cancellationToken)) : null;
+    }
+
+    public static RecordingProject Read(string json)
+    {
+        var node = JsonNode.Parse(json) as JsonObject ?? throw new JsonException("Not a Showflow project.");
+        var version = (int?)node["SchemaVersion"] ?? 1;
+        if (version > RecordingProject.CurrentSchema)
+            throw new NotSupportedException("This project was made by a newer version of Showflow.");
+        if (version < 2) node.Remove("MicrophoneRecording"); // 1 -> 2: audio became tracks inside the recording file
+        node["SchemaVersion"] = RecordingProject.CurrentSchema;
+        return node.Deserialize<RecordingProject>(JsonOptions) ?? throw new JsonException("Empty project.");
     }
 
     public async Task<IReadOnlyList<RecordingProject>> ListAsync(CancellationToken cancellationToken = default)
     {
-        if (!Directory.Exists(RootDirectory)) return Array.Empty<RecordingProject>();
+        if (!Directory.Exists(RootDirectory)) return [];
         var result = new List<RecordingProject>();
-        foreach (var path in Directory.EnumerateFiles(RootDirectory, "project.json", SearchOption.AllDirectories))
+        foreach (var folder in Directory.EnumerateDirectories(RootDirectory))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                var project = JsonSerializer.Deserialize<RecordingProject>(
-                    await File.ReadAllTextAsync(path, cancellationToken), JsonOptions);
-                if (project is not null) result.Add(project);
-            }
-            catch (JsonException) { /* A broken project must not prevent other projects from loading. */ }
-            catch (IOException) { /* Skip temporarily inaccessible files. */ }
+            var path = Path.Combine(folder, "project.json");
+            if (!File.Exists(path)) continue;
+            // One unreadable project must not hide the others.
+            try { result.Add(Read(await File.ReadAllTextAsync(path, cancellationToken))); }
+            catch (Exception e) when (e is JsonException or IOException or NotSupportedException or InvalidOperationException or FormatException or UnauthorizedAccessException) { }
         }
-        return result.OrderByDescending(project => project.CreatedAt).ToArray();
+        return result.OrderByDescending(p => p.CreatedAt).ToArray();
+    }
+
+    public void Delete(Guid id)
+    {
+        if (Directory.Exists(FolderOf(id))) Directory.Delete(FolderOf(id), recursive: true);
+    }
+
+    public async Task<RecordingProject> DuplicateAsync(RecordingProject p)
+    {
+        var copy = p with { Id = Guid.NewGuid(), Title = p.Title + " (copy)", CreatedAt = DateTimeOffset.UtcNow };
+        Directory.CreateDirectory(FolderOf(copy.Id));
+        foreach (var name in MediaFiles(p))
+            await Task.Run(() => File.Copy(Path.Combine(FolderOf(p.Id), name), Path.Combine(FolderOf(copy.Id), name)));
+        await SaveAsync(copy);
+        return copy;
+    }
+
+    private IEnumerable<string> MediaFiles(RecordingProject p) => new[] { p.ScreenRecording, p.CursorTrack }
+        .OfType<string>().Select(n => Path.GetFileName(n)!).Where(n => File.Exists(Path.Combine(FolderOf(p.Id), n)));
+
+    /// <summary>Writes everything needed to continue on another computer into one .showflow file (a zip).</summary>
+    public async Task ExportPackageAsync(RecordingProject p, string destination, CancellationToken ct = default)
+    {
+        await SaveAsync(p, ct);
+        var part = destination + ".part";
+        try
+        {
+            await using (var file = File.Create(part))
+            using (var zip = new ZipArchive(file, ZipArchiveMode.Create))
+                foreach (var name in MediaFiles(p).Prepend("project.json"))
+                {
+                    var entry = zip.CreateEntry(name, name.EndsWith(".json") ? CompressionLevel.Optimal : CompressionLevel.NoCompression);
+                    await using var to = entry.Open();
+                    await using var from = File.OpenRead(Path.Combine(FolderOf(p.Id), name));
+                    await from.CopyToAsync(to, ct);
+                }
+            File.Move(part, destination, overwrite: true);
+        }
+        finally { File.Delete(part); }
+    }
+
+    public async Task<RecordingProject> ImportPackageAsync(string path, CancellationToken ct = default)
+    {
+        using var zip = ZipFile.OpenRead(path);
+        var entry = zip.GetEntry("project.json") ?? throw new InvalidDataException("This is not a Showflow project file.");
+        using var reader = new StreamReader(entry.Open());
+        var p = Read(await reader.ReadToEndAsync(ct));
+        if (Directory.Exists(FolderOf(p.Id))) p = p with { Id = Guid.NewGuid(), Title = p.Title + " (imported)" };
+        Directory.CreateDirectory(FolderOf(p.Id));
+        try
+        {
+            // Only the files the project names, and only by plain name: a package cannot write anywhere else.
+            foreach (var name in new[] { p.ScreenRecording, p.CursorTrack }.OfType<string>().Select(n => Path.GetFileName(n)))
+            {
+                var media = zip.GetEntry(name) ?? throw new InvalidDataException($"The package is missing {name}.");
+                await using var from = media.Open();
+                await using var to = File.Create(Path.Combine(FolderOf(p.Id), name));
+                await from.CopyToAsync(to, ct);
+            }
+            await SaveAsync(p, ct);
+            return p;
+        }
+        catch { Delete(p.Id); throw; }
     }
 }

@@ -2,18 +2,71 @@ using System.Text.Json.Serialization;
 
 namespace Showflow.Core;
 
+/// <summary>
+/// A walkthrough. All times on events and clips are positions in the ORIGINAL recording, so cutting or
+/// speeding up one part never moves an annotation away from the thing it points at.
+/// Instances are immutable: every edit makes a new project, which is what undo/redo relies on.
+/// </summary>
 public sealed record RecordingProject
 {
-    public int SchemaVersion { get; init; } = 1;
+    public const int CurrentSchema = 2;
+    public int SchemaVersion { get; init; } = CurrentSchema;
     public Guid Id { get; init; } = Guid.NewGuid();
     public string Title { get; init; } = "Untitled recording";
     public string? Client { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
-    public TimeSpan Duration { get; init; } = TimeSpan.Zero;
+    public DateTimeOffset ModifiedAt { get; init; } = DateTimeOffset.UtcNow;
+    public ProjectState State { get; init; } = ProjectState.Ready;
+
+    public TimeSpan Duration { get; init; }
+    public int Width { get; init; }
+    public int Height { get; init; }
+    public double FrameRate { get; init; }
+
     // Paths are relative to this project's directory, not absolute OS paths.
     public string? ScreenRecording { get; init; }
-    public string? MicrophoneRecording { get; init; }
+    /// <summary>Parts written so far while State is Recording; each pause starts a new part.</summary>
+    public List<string> Segments { get; init; } = [];
+    public string? CursorTrack { get; init; }
+    public List<AudioTrack> AudioTracks { get; init; } = [];
+
+    public List<Clip> Clips { get; init; } = [];
     public List<EditorEvent> Events { get; init; } = [];
+    public bool ShowClicks { get; init; } = true;
+    public ExportSettings Export { get; init; } = new();
+}
+
+public enum ProjectState { Ready, Recording }
+public enum AudioKind { Microphone, System, Other }
+
+/// <param name="StreamIndex">Index among the audio streams of the recording file.</param>
+public sealed record AudioTrack(int StreamIndex, AudioKind Kind, string Name)
+{
+    public double Volume { get; init; } = 1;
+    public bool Muted { get; init; }
+    public bool ReduceNoise { get; init; }
+    public bool Normalize { get; init; }
+    /// <summary>Moves the sound later (positive) or earlier (negative), to correct lip-sync by hand.</summary>
+    public int OffsetMilliseconds { get; init; }
+}
+
+public sealed record Clip(TimeSpan Start, TimeSpan End)
+{
+    public bool Removed { get; init; }
+    public double Speed { get; init; } = 1;
+    [JsonIgnore] public TimeSpan Length => End - Start;
+    [JsonIgnore] public TimeSpan OutputLength => Removed ? TimeSpan.Zero : Length / Speed;
+}
+
+public enum ExportFormat { Mp4, WebM, Gif }
+public enum ExportQuality { Small, Balanced, High }
+public sealed record ExportSettings
+{
+    public ExportFormat Format { get; init; } = ExportFormat.Mp4;
+    public ExportQuality Quality { get; init; } = ExportQuality.Balanced;
+    /// <summary>Output height, or 0 for the recording's own size.</summary>
+    public int Height { get; init; }
+    public bool HardwareEncoding { get; init; }
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
@@ -26,14 +79,17 @@ public abstract record EditorEvent
     public Guid Id { get; init; } = Guid.NewGuid();
     public TimeSpan Start { get; init; }
     public TimeSpan Duration { get; init; }
+    [JsonIgnore] public TimeSpan End => Start + Duration;
+    public bool IsActiveAt(TimeSpan t) => t >= Start && t < End;
 }
 
 public sealed record MarkerEvent : EditorEvent
 {
     public string Label { get; init; } = "Marker";
     public MarkerKind Kind { get; init; } = MarkerKind.Chapter;
+    /// <summary>Text for the generated step-by-step guide.</summary>
+    public string? Notes { get; init; }
 }
-
 public enum MarkerKind { Chapter, Emphasis, Mistake, Screenshot, Privacy }
 
 public sealed record ZoomEvent : EditorEvent
@@ -42,6 +98,9 @@ public sealed record ZoomEvent : EditorEvent
     public double CenterX { get; init; } = 0.5;
     public double CenterY { get; init; } = 0.5;
     public double Scale { get; init; } = 1.5;
+    public double EaseSeconds { get; init; } = 0.6;
+    public bool FollowCursor { get; init; }
+    public bool Automatic { get; init; }
 }
 
 public sealed record ClickEvent : EditorEvent
@@ -50,7 +109,6 @@ public sealed record ClickEvent : EditorEvent
     public double Y { get; init; }
     public PointerButton Button { get; init; }
 }
-
 public enum PointerButton { Left, Right, Middle }
 
 public sealed record AnnotationEvent : EditorEvent
@@ -58,17 +116,17 @@ public sealed record AnnotationEvent : EditorEvent
     public AnnotationShape Shape { get; init; } = AnnotationShape.Rectangle;
     public double X { get; init; }
     public double Y { get; init; }
+    /// <summary>Arrows point from (X, Y) to (X + Width, Y + Height); their size may be negative.</summary>
     public double Width { get; init; }
     public double Height { get; init; }
     public string Color { get; init; } = "#F05252";
+    /// <summary>Line width in pixels of a 1080-line video.</summary>
+    public double Thickness { get; init; } = 6;
     public string? Text { get; init; }
+    public bool Animate { get; init; } = true;
+    [JsonIgnore] public bool IsRedaction => Shape is AnnotationShape.Blur or AnnotationShape.Pixelate or AnnotationShape.Mask;
 }
+public enum AnnotationShape { Rectangle, Circle, Arrow, Text, Spotlight, Blur, Step, Pixelate, Mask }
 
-public enum AnnotationShape { Rectangle, Circle, Arrow, Text, Spotlight, Blur, Step }
-
-public interface IScreenCaptureService
-{
-    string PlatformName { get; }
-    Task StartAsync(string outputPath, CancellationToken cancellationToken = default);
-    Task StopAsync(CancellationToken cancellationToken = default);
-}
+/// <summary>Pointer position, normalized to the recorded area.</summary>
+public readonly record struct CursorSample(double T, double X, double Y);

@@ -38,4 +38,62 @@ public class ProjectStoreTests
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
+
+    private static string Temp() => Path.Combine(Path.GetTempPath(), $"showflow-test-{Guid.NewGuid():N}");
+
+    [Fact]
+    public async Task ProjectsFromTheFirstVersionStillOpen()
+    {
+        var root = Temp(); var id = Guid.NewGuid(); var folder = Path.Combine(root, id.ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, "project.json"), $$"""
+                { "SchemaVersion": 1, "Id": "{{id}}", "Title": "Old", "Client": null, "CreatedAt": "2026-12-16T20:00:00+00:00", "Duration": "00:00:00",
+                  "ScreenRecording": "screen.mp4", "MicrophoneRecording": null,
+                  "Events": [ { "type": "marker", "Label": "Intro", "Kind": "Chapter", "Id": "{{Guid.NewGuid()}}", "Start": "00:00:05", "Duration": "00:00:00" } ] }
+                """);
+            var p = Assert.Single(await new LocalProjectStore(root).ListAsync());
+            Assert.Equal((2, "Old", "screen.mp4", ProjectState.Ready), (p.SchemaVersion, p.Title, p.ScreenRecording, p.State));
+            Assert.Equal("Intro", Assert.IsType<MarkerEvent>(p.Events[0]).Label);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ABrokenOrNewerProjectDoesNotHideTheOthers()
+    {
+        var root = Temp(); var store = new LocalProjectStore(root);
+        try
+        {
+            await store.SaveAsync(new RecordingProject { Title = "Good" });
+            foreach (var text in new[] { "{ not json", "[]", "{\"SchemaVersion\": 99}", "{\"SchemaVersion\": \"x\"}" })
+            {
+                var d = Directory.CreateDirectory(Path.Combine(root, Guid.NewGuid().ToString("N")));
+                await File.WriteAllTextAsync(Path.Combine(d.FullName, "project.json"), text);
+            }
+            Assert.Equal("Good", Assert.Single(await store.ListAsync()).Title);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task APackageCannotWriteOutsideItsProject()
+    {
+        var root = Temp(); var store = new LocalProjectStore(Path.Combine(root, "a"));
+        try
+        {
+            var p = new RecordingProject { Title = "x", ScreenRecording = "../../evil.mkv" };
+            Directory.CreateDirectory(store.FolderOf(p.Id));
+            await File.WriteAllTextAsync(Path.Combine(store.FolderOf(p.Id), "evil.mkv"), "video");
+            var file = Path.Combine(root, "x.showflow");
+            await store.ExportPackageAsync(p, file);
+            var other = new LocalProjectStore(Path.Combine(root, "b"));
+            var q = await other.ImportPackageAsync(file);
+            Assert.Equal(Path.Combine(other.FolderOf(q.Id), "evil.mkv"), other.MediaPath(q));
+            Assert.Empty(Directory.GetFiles(root, "evil.mkv"));
+            Assert.NotEqual(q.Id, (await other.ImportPackageAsync(file)).Id); // opening it twice makes a second copy
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

@@ -1,14 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia" Version="11.3.8" />
-    <PackageReference Include="Avalonia.Desktop" Version="11.3.8" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.8" />
-    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.8" />
-    <ProjectReference Include="../Showflow.Core/Showflow.Core.csproj" />
-    <ProjectReference Include="../Showflow.Storage/Showflow.Storage.csproj" />
+    <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
+    <!-- Avalonia 11 asks for a version with GHSA-xrw6-gwf8-vvr9; this is the fixed release of the same line. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
+    <ProjectReference Include="../Showflow.Media/Showflow.Media.csproj" />
+  </ItemGroup>
+  <!-- Packaging puts the bundled tools here: files on Linux, ffmpeg.gz inside the EXE on Windows. -->
+  <ItemGroup Condition="'$(BundledTools)' != ''">
+    <EmbeddedResource Include="$(BundledTools)/*.gz" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>
