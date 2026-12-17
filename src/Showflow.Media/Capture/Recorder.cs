@@ -62,7 +62,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             if (State != RecorderState.Idle) throw new InvalidOperationException("Already recording.");
             State = RecorderState.Starting;
             (_options, _token, _size, _windowsBackend, _before) = (options, null, null, null, TimeSpan.Zero);
-            _project = new RecordingProject { Title = $"Recording {DateTime.Now.ToString("yyyy-MM-dd HH.mm", CultureInfo.InvariantCulture)}", State = ProjectState.Recording, FrameRate = options.FrameRate };
+            _project = new RecordingProject { Title = $"Recording {DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}", State = ProjectState.Recording, FrameRate = options.FrameRate };
             Directory.CreateDirectory(store.FolderOf(_project.Id));
             CheckDisk();
             if (FreeBytes < StopBelow) throw new MediaException("There is less than 500 MB free where recordings are saved.");

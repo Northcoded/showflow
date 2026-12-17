@@ -1,0 +1,102 @@
+# Showflow backlog
+
+Status words, used strictly:
+
+- **Tested**: an automatic check runs it on every change, or it was driven by hand through the real window on Linux X11.
+- **Needs your hardware**: the code is there, but nobody has seen it work on a real machine of that kind yet.
+- **Partial**: some of it works; the gap is named.
+- **Pending**: not started.
+
+Last updated: 17 December 2026.
+
+## The 15-step proof of concept
+
+| # | Step | Linux X11 | Linux Wayland (Bazzite) | Windows |
+|---|---|---|---|---|
+| 1 | Download one file | Tested | Same AppImage | Tested |
+| 2 | Launch | Tested | Needs your hardware | Needs your hardware (only the self-test mode has run) |
+| 3 | Choose a screen or window | Screen tested; window capture not yet run | Needs your hardware: the desktop's own dialog | Screen tested; window capture needs your hardware |
+| 4 | Choose a microphone | Tested with a virtual microphone | Same code as X11 | Needs your hardware |
+| 5–7 | Record, stop, save automatically | Tested | Frame capture tested from a PipeWire test source; the full permission flow needs your hardware | Tested without sound |
+| 8–9 | Play and scrub in the app | Tested | Same code | Tested without a sound device |
+| 10–13 | Marker, red box, its timing, zoom | Tested | Same code | Engine tested; the window needs your hardware |
+| 14 | Export an MP4 with the edits | Tested: pixels, length, chapters, sound | Same code | Tested |
+| 15 | Reopen and continue | Tested | Same code | Tested |
+
+## Please try these first
+
+1. **Bazzite:** record a screen, then a window, with your microphone. Pause and resume once: the desktop should not ask again.
+2. **Bazzite:** stop sharing from the desktop's own indicator. The recording should be saved and opened.
+3. **Windows:** record with a microphone and computer sound. The small controls window should not appear in the recording.
+4. **Either:** clap on camera or click something loud, and check sound against picture. "Shift sound" corrects any offset.
+5. **Two monitors or scaling above 100%:** check that the right area is recorded, and that suggested zooms land on your clicks.
+
+## 1. Recording
+
+| Feature | State |
+|---|---|
+| Wayland capture through the desktop portal and PipeWire | Needs your hardware |
+| Windows Graphics Capture, falling back to GDI capture | Screen tested on Windows Server; see the self-test log for the method used |
+| X11 capture | Tested |
+| Separate microphone and system audio tracks | Tested on Linux; Windows (WASAPI) needs your hardware |
+| Sound and picture in step | Partial: no drift, within about 0.1 s in measurements on a slow virtual machine |
+| Pause and resume | Tested. Nothing is captured while paused |
+| Timer and live markers | Tested |
+| Recovery after a crash or power cut | Tested |
+| Stops and saves when the disk is nearly full, the source closes, or capture fails | Partial: written, not triggered in a test |
+| Mouse clicks and pointer path | X11 tested by hand; Windows needs your hardware; not possible on Wayland |
+| Quality setting, 15/30/60 fps | Partial: 30 fps tested |
+| Region selection | Pending. Zoom or crop afterwards for now |
+| Hardware encoding while recording | Pending. Recording uses fast software encoding |
+| Global shortcuts | Pending |
+| Pointer position on Wayland (the portal can supply it) | Pending |
+
+## 2. Editor
+
+| Feature | State |
+|---|---|
+| Playback with sound, scrubbing, frame stepping, speed | Tested |
+| Timeline with thumbnails, waveforms, markers, zoom and markup rows | Tested |
+| Trim, split, cut, put back, speed per part | Tested in the engine; buttons partly tried by hand |
+| Undo, redo, autosave, shortcuts | Tested |
+| Cut silences | Engine tested |
+| Several recordings in one project, reordering parts | Pending |
+| Preview pauses for a moment at each cut | Known limitation; exports are seamless |
+
+## 3. Camera
+
+Manual zooms, easing, strength, duration, direct pans between overlapping zooms, following the pointer, and suggested zooms from clicks: **tested** in the engine; manual zoom also by hand. Keyframes inside one zoom: **pending** (use two overlapping zooms).
+
+## 4. Markup
+
+Boxes, circles, arrows, text, numbered steps, spotlight, blur, pixelate, privacy mask, click ripples, fades: **tested** (box and redactions by pixel checks; the rest share the same drawing code). Preview and export use the same renderer. Pending: pointer highlight, masks that follow moving content.
+
+## 5. Voiceover
+
+Volume, mute, noise reduction, loudness, sound shift: **partial** (written, not judged by ear). Pending: re-recording a sentence, fades, captions.
+
+## 6. Export
+
+MP4, WebM, GIF, pictures, size and quality presets, embedded chapters, progress, cancel: **tested**. Graphics card encoding: **needs your hardware**; falls back to software. Subtitles: **pending**.
+
+## 7. Documentation
+
+Markdown and HTML guide with a screenshot per marker and your notes: **tested**. Pending: PDF (print the HTML for now), editing inside Showflow, AI-written text.
+
+## 8. Local AI
+
+**Pending.** Whisper transcription first, since captions, chapters and guides all build on it; then Ollama.
+
+## 9. Project files
+
+`.showflow` package, versioned format, migration from 0.0.1: **tested**. Transcripts and screenshots inside the package: **pending**.
+
+## 10. Consulting
+
+Client name and duplicating projects: **partial**. Workspaces, presets, branding, intros, watermarks, templates, history: **pending**.
+
+## Housekeeping
+
+- Vulnerable `Tmds.DBus.Protocol` 0.21.2 (GHSA-xrw6-gwf8-vvr9): fixed, pinned to 0.21.3. Remove the pin when Avalonia asks for it itself.
+- The EXE is not code-signed, so Windows SmartScreen may warn.
+- The repository has no licence yet. Showflow ships a GPL build of FFmpeg as a separate program; see `packaging/THIRD-PARTY.md`.

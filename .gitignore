@@ -9,3 +9,9 @@ TestResults/
 *.log
 *.showflow/
 .DS_Store
+
+tools/
+bundled/
+dist/
+out/
+AppDir/

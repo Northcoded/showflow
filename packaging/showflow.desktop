@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Showflow
+Comment=Record, edit and export software walkthroughs
+Exec=Showflow.App
+Icon=showflow
+Type=Application
+Categories=AudioVideo;

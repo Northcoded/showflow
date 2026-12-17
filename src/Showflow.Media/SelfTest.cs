@@ -28,6 +28,7 @@ public static class SelfTest
             IReadOnlyList<AudioDevice> audio = [];
             try { audio = await CaptureSources.ListAudioAsync(); } catch (Exception e) { Say("      no audio devices: " + e.Message); }
             foreach (var x in audio) Say($"      audio: {x.Id} | {x.Name}{(x.IsDefault ? " (default)" : "")}{(x.IsSystemAudio ? " [system]" : "")}");
+            Check(AudioOutput.LibraryFound, "the sound playback library is included");
             Check(sources.Count > 0, "a screen can be chosen");
             var mic = audio.FirstOrDefault(a => a is { IsSystemAudio: false, IsDefault: true }) ?? audio.FirstOrDefault(a => !a.IsSystemAudio);
             var system = audio.FirstOrDefault(a => a is { IsSystemAudio: true, IsDefault: true });

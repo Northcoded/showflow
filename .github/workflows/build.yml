@@ -1,0 +1,102 @@
+name: Build, test and release
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  AVALONIA_TELEMETRY_OPTOUT: 1
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet test tests/Showflow.Tests -c Release
+      - name: Package
+        shell: bash
+        run: |
+          packaging/fetch-ffmpeg.sh windows tools
+          mkdir bundled && gzip -9 -c tools/ffmpeg.exe > bundled/ffmpeg.gz
+          dotnet publish src/Showflow.App -c Release -r win-x64 --self-contained true -o dist \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
+            -p:DebugType=None "-p:BundledTools=$(cygpath -m "$PWD/bundled")"
+          mkdir out && cp dist/Showflow.App.exe out/Showflow.exe
+      - name: Self-test the packaged EXE
+        shell: pwsh
+        run: |
+          # Run a copy from an empty folder with a bare PATH, to prove that nothing else needs installing.
+          mkdir C:\clean | Out-Null; Copy-Item out\Showflow.exe C:\clean\
+          $env:PATH = "C:\Windows\System32;C:\Windows"
+          $p = Start-Process C:\clean\Showflow.exe -ArgumentList '--self-test','C:\clean\test' -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'TIMED OUT' }
+          Get-Content C:\clean\test\self-test.log
+          exit $p.ExitCode
+      - uses: actions/upload-artifact@v5
+        with: { name: windows, path: out }
+
+  linux:
+    runs-on: ubuntu-22.04 # an older system, so the result also runs on older ones
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with: { dotnet-version: 10.0.x }
+      - run: sudo apt-get update && sudo apt-get install -y desktop-file-utils libpipewire-0.3-dev libglib2.0-dev
+      - run: dotnet test tests/Showflow.Tests -c Release
+      - name: Package
+        run: |
+          dotnet publish src/Showflow.App -c Release -r linux-x64 --self-contained true -p:DebugType=None -o AppDir/usr/bin
+          packaging/fetch-ffmpeg.sh linux AppDir/usr/bin
+          native/linux/build.sh "$PWD/AppDir/usr/bin/showflow-capture"
+          cp packaging/THIRD-PARTY.md AppDir/usr/bin/
+          cp packaging/AppRun packaging/showflow.desktop packaging/showflow.svg AppDir/
+          curl --fail --silent --show-error --location --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage -o appimagetool
+          chmod +x appimagetool AppDir/AppRun
+          mkdir out && ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir out/Showflow.AppImage
+      - uses: actions/upload-artifact@v5
+        with: { name: linux, path: out }
+
+  linux-self-test: # on a different system from the one that built it
+    needs: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v6
+        with: { name: linux }
+      - run: |
+          sudo apt-get update && sudo apt-get install -y xvfb dbus-x11 pipewire pipewire-pulse wireplumber pulseaudio-utils \
+            gstreamer1.0-pipewire gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+          chmod +x Showflow.AppImage && ./Showflow.AppImage --appimage-extract > /dev/null
+          sudo rm -f /usr/bin/ffmpeg /usr/local/bin/ffmpeg # only the bundled one may be used
+      - name: Self-test X11 capture
+        run: xvfb-run -a -s "-screen 0 1280x720x24" squashfs-root/AppRun --self-test x11
+      - name: Self-test PipeWire capture with sound
+        run: XDG_SESSION_TYPE=wayland timeout 300 tests/linux/with-pipewire.sh "$PWD/squashfs-root/AppRun" --self-test pipewire --audio
+      - name: The window opens
+        run: |
+          code=0; APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 12 ./Showflow.AppImage || code=$?
+          test "$code" = 124 # still running when the time was up
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [windows, linux, linux-self-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with: { merge-multiple: true, path: dist }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          printf '%s\n' 'Both files passed the automatic record, edit and export test before being published.' '' \
+            '- **Windows:** Showflow.exe. It is not signed, so Windows may warn the first time.' \
+            '- **Linux:** Showflow.AppImage. Make it executable, then open it.' '' \
+            'See BACKLOG.md for what is tested, what still needs trying on real hardware, and what is not there yet.' > notes.md
+          gh release create "poc-${GITHUB_RUN_NUMBER}" dist/Showflow.exe dist/Showflow.AppImage --target "$GITHUB_SHA" --prerelease --title "Showflow proof of concept ${GITHUB_RUN_NUMBER}" --notes-file notes.md

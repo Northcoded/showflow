@@ -1,0 +1,13 @@
+# Software that ships inside Showflow
+
+| Component | Licence | How it is used |
+|---|---|---|
+| [FFmpeg](https://ffmpeg.org) 8.1 with x264, libvpx and others, [built by BtbN](https://github.com/BtbN/FFmpeg-Builds) | GPL 3 | A separate program that Showflow runs. Source: the FFmpeg and build repositories, at the versions named in `packaging/fetch-ffmpeg.sh` |
+| [Avalonia](https://avaloniaui.net) | MIT | Interface |
+| [.NET](https://dot.net) | MIT | Runtime |
+| [SkiaSharp / Skia](https://github.com/mono/SkiaSharp) | MIT / BSD 3 | Drawing |
+| [NAudio](https://github.com/naudio/NAudio) | MIT | Windows sound capture |
+| [OpenAL Soft](https://openal-soft.org) | LGPL 2 or later | Sound playback, as a replaceable library |
+| [Inter](https://rsms.me/inter/) | OFL 1.1 | Font |
+
+On Linux, the capture helper uses the system's own PipeWire and GLib.

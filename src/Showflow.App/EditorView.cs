@@ -385,10 +385,12 @@ internal sealed class EditorView : UserControl
     private static string FileName(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is ':' or '/' or '\\' ? '-' : c)).Trim();
     private async Task<string?> SavePathAsync(string title, string extension, string kind)
     {
-        var file = await TopLevel.GetTopLevel(this)!.StorageProvider.SaveFilePickerAsync(new() { Title = title, SuggestedFileName = FileName(_edit.Current.Title), DefaultExtension = extension, FileTypeChoices = [new(kind) { Patterns = ["*." + extension] }] });
+        var file = await TopLevel.GetTopLevel(this)!.StorageProvider.SaveFilePickerAsync(new() { Title = title, SuggestedFileName = FileName(_edit.Current.Title) + "." + extension, DefaultExtension = extension, FileTypeChoices = [new(kind) { Patterns = ["*." + extension] }] });
         if (file is null) return null;
         var path = file.TryGetLocalPath() ?? throw new IOException("Choose a folder on this computer.");
-        return Path.HasExtension(path) ? path : path + "." + extension;
+        if (path.EndsWith("." + extension, StringComparison.OrdinalIgnoreCase)) return path;
+        path += "." + extension; // the dialog asked about replacing a different name, so ask again for this one
+        return !File.Exists(path) || await Dialogs.Confirm(this, "Replace this file?", $"“{Path.GetFileName(path)}” already exists.", "Replace") ? path : null;
     }
     private async Task ExportAsync()
     {

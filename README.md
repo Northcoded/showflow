@@ -2,48 +2,44 @@
 
 **Make every walkthrough worth watching.**
 
-Showflow is a local-first desktop screen recording and walkthrough editing application for software consultants. Windows and Linux are first-class targets, with special attention to Linux Wayland and privacy-safe screen capture.
+Record your screen, mark it up, zoom in, cut the mistakes and export, in one private desktop application for Windows and Linux. Nothing is uploaded and nothing else needs installing.
 
-## Status
+**Status: working proof of concept.** [BACKLOG.md](BACKLOG.md) says exactly what is tested, what still needs trying on real hardware, and what is missing.
 
-**v0.0.1 — foundation only.** This repository contains an Avalonia application shell, recording-project models, a local JSON project store and a cross-platform CI build. **Screen recording, audio recording, timeline editing, smart zoom, markup rendering and export are not yet implemented.** No mock button is presented as functional.
+## Get it
 
-## Prerequisites
+Download `Showflow.exe` or `Showflow.AppImage` from the newest [release](https://github.com/nickmackenzie1/showflow/releases). On Linux, make the file executable first.
 
-- .NET 10 SDK
-- Windows 11 or a modern Linux desktop (including Bazzite)
+## Use it
 
-## Run
+1. Choose what to record, a microphone and, if you like, the computer's sound. Press **Start recording**. On Wayland your desktop asks what to share.
+2. Use the small window to pause, add markers or stop. The recording is saved and opened.
+3. Choose **Box** (or another tool) and drag on the picture. Drag its ends on the timeline to set when it appears.
+4. Choose **Zoom** and drag around the part to enlarge.
+5. **Export video**, or **Make guide** for step-by-step instructions with a picture per marker.
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| Space | Play or pause | S | Split |
+| ← → | One frame (Shift: one second) | I / O | Cut everything before / after |
+| M | Add marker | Delete | Delete, cut, or put back |
+| Ctrl+Z / Ctrl+Y | Undo / redo | Esc | Deselect |
+
+Recordings are in `%LOCALAPPDATA%\Showflow\Projects` or `~/.local/share/Showflow/Projects`.
+
+## Build it
+
+You need the .NET 10 SDK, and FFmpeg on your PATH while developing.
 
 ```sh
-git clone https://github.com/nickmackenzie1/showflow.git
-cd showflow
-dotnet restore
-dotnet run --project src/Showflow.App/Showflow.App.csproj
+dotnet run --project src/Showflow.App
+dotnet test tests/Showflow.Tests
+native/linux/build.sh src/Showflow.App/bin/Debug/net10.0/showflow-capture   # Wayland capture
+dotnet run --project src/Showflow.App -- --self-test /tmp/showflow-test     # records this screen and checks an export
 ```
 
-## Design principles
+How it fits together: [docs/architecture.md](docs/architecture.md).
 
-1. Record locally, keep client content private by default.
-2. Keep video originals immutable; represent zooms, clicks, annotations and markers as timestamped edit metadata.
-3. Use platform-specific capture services behind shared contracts: Windows Graphics Capture and Linux PipeWire/XDG Desktop Portal.
-4. Share the Avalonia user interface, editing data models and export pipeline between Windows and Linux.
-5. Make features visibly unavailable until they actually work.
+## Licence
 
-## Roadmap
-
-1. **0.0.1:** Desktop foundation, project models, project store, automated builds.
-2. **0.0.2:** Windows and Linux screen capture proof of concept.
-3. **0.0.3:** Microphone and synchronized recording.
-4. **0.0.4:** Cursor events, clicks and marker feasibility (Wayland limitations considered).
-5. **0.0.5:** Video playback and non-destructive timeline.
-6. **0.0.6:** Smart zoom, boxes, arrows, circles, text and blur.
-7. **0.0.7:** Hardware-aware MP4 export.
-
-## Platform note
-
-Wayland intentionally limits global input observation. Cursor-driven zoom may use available capture metadata or user-supplied markers, with manual zoom as a fallback. Showflow will not attempt to bypass Wayland security restrictions.
-
-## License
-
-No license has been selected yet. Copyright remains with its respective owner(s).
+None chosen yet; copyright remains with its owner. Bundled software is listed in [packaging/THIRD-PARTY.md](packaging/THIRD-PARTY.md).

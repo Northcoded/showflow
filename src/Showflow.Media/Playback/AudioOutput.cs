@@ -21,6 +21,7 @@ internal sealed unsafe class AudioOutput : IDisposable
     }
     private static nint F(string name) => NativeLibrary.GetExport(Lib, name);
 
+    public static bool LibraryFound => Lib != 0;
     public static AudioOutput? TryOpen()
     {
         if (Lib == 0) return null;
