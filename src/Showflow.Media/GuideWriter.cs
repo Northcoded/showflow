@@ -20,6 +20,7 @@ public static class GuideWriter
         for (var i = 0; i < steps.Count; i++)
         {
             var m = steps[i];
+            if (string.IsNullOrWhiteSpace(m.Notes)) m = m with { Notes = Captions.SaidAt(p, m) }; // no written notes: use what was said
             var image = $"images/step-{i + 1:00}.png";
             await File.WriteAllBytesAsync(Path.Combine(folder, image), await Exporter.ScreenshotAsync(p, source, cursor, m.Start, ct: ct), ct);
             var alt = m.Label.Replace("[", "").Replace("]", "");

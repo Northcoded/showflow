@@ -10,6 +10,8 @@ internal static class Program
     {
         // Showflow --self-test FOLDER [--audio]: records, edits and exports without opening a window.
         if (args is ["--self-test", var folder, ..]) return SelfTest.RunAsync(folder, args.Contains("--audio")).GetAwaiter().GetResult();
+        if (args is ["--self-test-speech", var work, var speech]) return SelfTest.RunSpeechAsync(work, speech).GetAwaiter().GetResult();
+        if (args is ["--transcribe", var model, var sound, var language]) return Transcriber.RunHelperAsync(model, sound, language).GetAwaiter().GetResult();
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

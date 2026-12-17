@@ -8,6 +8,7 @@
 | [SkiaSharp / Skia](https://github.com/mono/SkiaSharp) | MIT / BSD 3 | Drawing |
 | [NAudio](https://github.com/naudio/NAudio) | MIT | Windows sound capture |
 | [OpenAL Soft](https://openal-soft.org) | LGPL 2 or later | Sound playback, as a replaceable library |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) through [Whisper.net](https://github.com/sandrohanea/whisper.net) | MIT | Speech recognition. Models are downloaded on request and are not included |
 | [Inter](https://rsms.me/inter/) | OFL 1.1 | Font |
 
 On Linux, the capture helper uses the system's own PipeWire and GLib.

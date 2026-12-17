@@ -165,6 +165,47 @@ public static class SelfTest
         return failures == 0 ? 0 : 1;
     }
 
+    /// <summary>"Showflow --self-test-speech FOLDER SPEECH.wav": downloads the smallest model and transcribes Kennedy's "ask not" sentence.</summary>
+    public static async Task<int> RunSpeechAsync(string folder, string speech)
+    {
+        Directory.CreateDirectory(folder);
+        var log = new StringWriter(); var failures = 0;
+        void Say(string s) { Console.WriteLine(s); log.WriteLine(s); }
+        void Check(bool ok, string what) { Say($"{(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) failures++; }
+        try
+        {
+            var video = Path.Combine(folder, "speech.mkv");
+            await FFmpeg.RunAsync(["-y", "-f", "lavfi", "-i", "color=c=blue:s=640x360:r=30", "-i", speech, "-shortest", "-c:v", "libx264", "-c:a", "pcm_s16le", video]);
+            var model = Transcriber.Models[0];
+            await Transcriber.DownloadAsync(model);
+            Check(model.IsHere, "the speech model downloads and is verified");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var captions = await Transcriber.TranscribeAsync(video, 0, model, "en");
+            Say($"      {captions.Count} captions in {clock.Elapsed.TotalSeconds:0.0} s");
+            foreach (var c in captions) Say($"      {c.Start.TotalSeconds:0.00}-{c.End.TotalSeconds:0.00} {c.Text}");
+            var p = await Recorder.DescribeRecordingAsync(new RecordingProject { Title = "Speech" }, video);
+            p = p with { Events = [.. captions, new MarkerEvent { Start = TimeSpan.Zero, Label = "Opening" }] };
+            var said = Captions.Said(p, TimeSpan.Zero, p.Duration).ToLowerInvariant();
+            Check(said.Contains("ask not") && said.Contains("your country can do for you"), "the words are right");
+            Check(captions[0].Start.TotalSeconds < 1.5 && captions[^1].End.TotalSeconds is > 9 and < 11.5, "the times span the speech");
+            var last = captions[^1];
+            var cut = Timeline.RemoveRange(p, last.Start, last.End);
+            Check(!Captions.ToSrt(cut).Contains(last.Text) && Timeline.OutputDuration(cut) < p.Duration, "a sentence can be cut by its text");
+            var mp4 = Path.Combine(folder, "captions.mp4");
+            await Exporter.ExportAsync(p with { BurnCaptions = true, Export = new() { SubtitleFile = true } }, video, null, mp4);
+            Check(File.ReadAllText(Path.ChangeExtension(mp4, ".srt")).Contains(" --> "), "a subtitle file is written next to the video");
+            var frame = (await Frames.GrabAsync(mp4, captions[0].Start + captions[0].Duration / 2, 640, 360, p.Duration))!;
+            var white = 0; for (var i = 640 * 300 * 4; i < frame.Length; i += 4) if (frame[i] > 200 && frame[i + 1] > 200 && frame[i + 2] > 200) white++;
+            Check(white > 100, "captions are drawn into the picture");
+            await GuideWriter.WriteAsync(p, video, null, Path.Combine(folder, "guide"));
+            Check(File.ReadAllText(Path.Combine(folder, "guide", "guide.md")).Contains("country", StringComparison.OrdinalIgnoreCase), "the guide uses what was said");
+        }
+        catch (Exception e) { Say("FAIL  " + e); failures++; }
+        Say(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECKS FAILED");
+        await File.WriteAllTextAsync(Path.Combine(folder, "self-test.log"), log.ToString());
+        return failures == 0 ? 0 : 1;
+    }
+
     private static async Task<string> HashAsync(string f)
     {
         await using var s = File.OpenRead(f);

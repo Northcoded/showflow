@@ -55,6 +55,7 @@ public static class Exporter
             ct.ThrowIfCancellationRequested();
             if (encoder.ExitCode != 0) throw new MediaException("Export failed: " + Summary(await errors));
             File.Move(part, destination, overwrite: true);
+            if (s.SubtitleFile && Captions.Of(p).Any()) await File.WriteAllTextAsync(Path.ChangeExtension(destination, ".srt"), Captions.ToSrt(p), CancellationToken.None);
             progress?.Report(1);
         }
         finally

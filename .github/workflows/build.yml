@@ -23,6 +23,11 @@ jobs:
         run: |
           packaging/fetch-ffmpeg.sh windows tools
           mkdir bundled && gzip -9 -c tools/ffmpeg.exe > bundled/ffmpeg.gz
+          # Whisper's libraries are found by path, so the single EXE carries them the same way as FFmpeg.
+          dotnet restore src/Showflow.App -r win-x64
+          for dll in whisper ggml-whisper ggml-base-whisper ggml-cpu-whisper; do
+            gzip -9 -c "$(cygpath -u "$USERPROFILE")/.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64/$dll.dll" > bundled/$dll.dll.gz
+          done
           dotnet publish src/Showflow.App -c Release -r win-x64 --self-contained true -o dist \
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
             -p:DebugType=None "-p:BundledTools=$(cygpath -m "$PWD/bundled")"
@@ -36,6 +41,13 @@ jobs:
           $p = Start-Process C:\clean\Showflow.exe -ArgumentList '--self-test','C:\clean\test' -PassThru
           if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'TIMED OUT' }
           Get-Content C:\clean\test\self-test.log
+          exit $p.ExitCode
+      - name: Transcribe real speech with the packaged EXE
+        shell: pwsh
+        run: |
+          $p = Start-Process C:\clean\Showflow.exe -ArgumentList '--self-test-speech','C:\clean\speech',"$PWD\tests\media\speech.wav" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'TIMED OUT' }
+          Get-Content C:\clean\speech\self-test.log
           exit $p.ExitCode
       - name: The window opens
         shell: pwsh
@@ -59,6 +71,7 @@ jobs:
       - name: Package
         run: |
           dotnet publish src/Showflow.App -c Release -r linux-x64 --self-contained true -p:DebugType=None -o AppDir/usr/bin
+          find AppDir/usr/bin/runtimes -mindepth 1 -maxdepth 1 ! -name linux-x64 -exec rm -rf {} +
           packaging/fetch-ffmpeg.sh linux AppDir/usr/bin
           native/linux/build.sh "$PWD/AppDir/usr/bin/showflow-capture"
           cp packaging/THIRD-PARTY.md AppDir/usr/bin/
@@ -85,6 +98,8 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1280x720x24" squashfs-root/AppRun --self-test x11
       - name: Self-test PipeWire capture with sound
         run: XDG_SESSION_TYPE=wayland timeout 300 tests/linux/with-pipewire.sh "$PWD/squashfs-root/AppRun" --self-test pipewire --audio
+      - name: Transcribe real speech
+        run: squashfs-root/AppRun --self-test-speech speech tests/media/speech.wav
       - name: The window opens
         run: |
           code=0; APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a timeout 12 ./Showflow.AppImage || code=$?

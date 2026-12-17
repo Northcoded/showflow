@@ -7,6 +7,8 @@ Status words, used strictly:
 - **Partial**: some of it works; the gap is named.
 - **Pending**: not started.
 
+On 17 December 2026 Nick tried poc-4 on his own Bazzite (Wayland) and Windows machines and reported that it works on both. Rows below that he did not mention one by one are marked "Works for Nick".
+
 Last updated: 17 December 2026.
 
 ## The 15-step proof of concept
@@ -14,32 +16,32 @@ Last updated: 17 December 2026.
 | # | Step | Linux X11 | Linux Wayland (Bazzite) | Windows |
 |---|---|---|---|---|
 | 1 | Download one file | Tested | Same AppImage | Tested |
-| 2 | Launch | Tested | Needs your hardware | Tested: the window opens. Using it by hand needs your hardware |
-| 3 | Choose a screen or window | Tested | Needs your hardware: the desktop's own dialog | Screen tested; window capture needs your hardware |
-| 4 | Choose a microphone | Tested with a virtual microphone | Same code as X11 | Needs your hardware |
-| 5–7 | Record, stop, save automatically | Tested | Frame capture tested from a PipeWire test source; the full permission flow needs your hardware | Tested without sound |
+| 2 | Launch | Tested | Works for Nick | Works for Nick |
+| 3 | Choose a screen or window | Tested | Works for Nick | Works for Nick |
+| 4 | Choose a microphone | Tested with a virtual microphone | Same code as X11 | Works for Nick |
+| 5–7 | Record, stop, save automatically | Tested | Works for Nick | Tested without sound |
 | 8–9 | Play and scrub in the app | Tested | Same code | Tested without a sound device |
-| 10–13 | Marker, red box, its timing, zoom | Tested | Same code | Engine tested; the window needs your hardware |
+| 10–13 | Marker, red box, its timing, zoom | Tested | Same code | Works for Nick |
 | 14 | Export an MP4 with the edits | Tested: pixels, length, chapters, sound | Same code | Tested |
 | 15 | Reopen and continue | Tested | Same code | Tested |
 
-## Please try these first
+## Worth checking when convenient
 
-1. **Bazzite:** record a screen, then a window, with your microphone. Pause and resume once: the desktop should not ask again.
-2. **Bazzite:** stop sharing from the desktop's own indicator. The recording should be saved and opened.
-3. **Windows:** record with a microphone and computer sound. The small controls window should not appear in the recording.
-4. **Either:** clap on camera or click something loud, and check sound against picture. "Shift sound" corrects any offset.
-5. **Two monitors or scaling above 100%:** check that the right area is recorded, and that suggested zooms land on your clicks.
+- Two monitors, or scaling above 100%: is the right area recorded, and do suggested zooms land on your clicks?
+- Stopping the share from the desktop's own indicator: is the recording saved and opened?
+- A long recording (30 minutes or more): are sound and picture still together at the end?
+- Windows: is the controls window left out of the recording?
+- Transcribing one of your own recordings with the "Accurate" model: how long does it take, and are product names right?
 
 ## 1. Recording
 
 | Feature | State |
 |---|---|
-| Wayland capture through the desktop portal and PipeWire | Needs your hardware |
-| Windows Graphics Capture | Needs your hardware: the build server has no graphics card and refuses it. The steady-frame part behind it is tested |
+| Wayland capture through the desktop portal and PipeWire | Works for Nick; frame handling tested automatically |
+| Windows Graphics Capture | Works for Nick, unless his machine used the fallback: the build server has no graphics card and refuses it. The steady-frame part behind it is tested |
 | Windows GDI capture, the fallback | Tested. May show black for some graphics-card-drawn windows |
 | X11 capture | Tested |
-| Separate microphone and system audio tracks | Tested on Linux; Windows (WASAPI) needs your hardware |
+| Separate microphone and system audio tracks | Tested on Linux; Windows (WASAPI) works for Nick |
 | Sound and picture in step | Partial: no drift, within about 0.1 s in measurements on a slow virtual machine |
 | Pause and resume | Tested. Nothing is captured while paused |
 | Timer and live markers | Tested |
@@ -61,6 +63,7 @@ Last updated: 17 December 2026.
 | Trim, split, cut, put back, speed per part | Tested in the engine; buttons partly tried by hand |
 | Undo, redo, autosave, shortcuts | Tested |
 | Cut silences | Engine tested |
+| Transcript panel: cut, put back or correct the video by its words | Tested |
 | Several recordings in one project, reordering parts | Pending |
 | Preview pauses for a moment at each cut | Known limitation; exports are seamless |
 
@@ -74,23 +77,29 @@ Boxes, circles, arrows, text, numbered steps, spotlight, blur, pixelate, privacy
 
 ## 5. Voiceover
 
-Volume, mute, noise reduction, loudness, sound shift: **partial** (written, not judged by ear). Pending: re-recording a sentence, fades, captions.
+Volume, mute, noise reduction, loudness, sound shift: **partial** (written, not judged by ear). Pending: re-recording a sentence, fades.
 
 ## 6. Export
 
-MP4, WebM, GIF, pictures, size and quality presets, embedded chapters, progress, cancel: **tested**. Graphics card encoding: **needs your hardware**; falls back to software. Subtitles: **pending**.
+MP4, WebM, GIF, pictures, size and quality presets, embedded chapters, progress, cancel: **tested**. Graphics card encoding: **needs your hardware**; falls back to software. Captions drawn into the video, and a separate .srt file: **tested**.
 
 ## 7. Documentation
 
-Markdown and HTML guide with a screenshot per marker and your notes: **tested**. Pending: PDF (print the HTML for now), editing inside Showflow, AI-written text.
+Markdown and HTML guide with a screenshot per marker, and your notes or what you said: **tested**. Pending: PDF (print the HTML for now), editing inside Showflow, AI-written text.
 
 ## 8. Local AI
 
-**Pending.** Whisper transcription first, since captions, chapters and guides all build on it; then Ollama.
+| Feature | State |
+|---|---|
+| Speech to text on this computer (Whisper), four model sizes, nine language choices | Tested in English with the smallest model, on both packages. Other languages and sizes not yet judged |
+| Custom words, so that names like "Zoho Deluge" are spelled right | Pending |
+| Graphics card speed-up | Pending. Runs on the processor |
+| Through Ollama: chapter titles, summaries, tidied guide text | Pending |
+| Finding sensitive information to mask | Pending |
 
 ## 9. Project files
 
-`.showflow` package, versioned format, migration from 0.0.1: **tested**. Transcripts and screenshots inside the package: **pending**.
+`.showflow` package, versioned format, migration from 0.0.1: **tested**. Captions are part of the project. Screenshots inside the package: **pending**.
 
 ## 10. Consulting
 

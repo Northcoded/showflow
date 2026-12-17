@@ -82,34 +82,37 @@ internal sealed class TimelineView : Control
     }
 
     private sealed record Item(EditorEvent Event, Rect Box);
-    private (List<Item> Items, double VideoTop, double ZoomTop, double NoteTop, double Bottom) Arrange()
+    private (List<Item> Items, double VideoTop, double CaptionTop, double ZoomTop, double NoteTop, double Bottom) Arrange()
     {
         var p = _edit.Current;
         var items = new List<Item>();
         foreach (var m in p.Events.OfType<MarkerEvent>()) items.Add(new(m, new Rect(X(m.Start) - 6, Ruler, 13, Markers - 2)));
         var video = Ruler + Markers;
-        var zoomTop = video + Video + Gap + p.AudioTracks.Count * (Sound + Gap);
+        var captionTop = video + Video + Gap + p.AudioTracks.Count * (Sound + Gap);
+        var hasCaptions = p.Events.Any(e => e is CaptionEvent); // the row only takes space when it is used
+        var zoomTop = captionTop + (hasCaptions ? Row + Gap : 0);
         Rect Box(EditorEvent e, double top, int lane) => new(X(e.Start), top + lane * Row, Math.Max(6, e.Duration.TotalSeconds * Scale), Row - 3);
+        foreach (var e in p.Events.OfType<CaptionEvent>()) items.Add(new(e, Box(e, captionTop, 0)));
         var zoomLanes = Lanes(p.Events.OfType<ZoomEvent>(), out var zooms);
         foreach (var (e, lane) in zoomLanes) items.Add(new(e, Box(e, zoomTop, lane)));
         var noteTop = zoomTop + zooms * Row + Gap;
         var noteLanes = Lanes(p.Events.OfType<AnnotationEvent>(), out var notes);
         foreach (var (e, lane) in noteLanes) items.Add(new(e, Box(e, noteTop, lane)));
-        return (items, video, zoomTop, noteTop, noteTop + notes * Row + 4);
+        return (items, video, captionTop, zoomTop, noteTop, noteTop + notes * Row + 4);
     }
     protected override Size MeasureOverride(Size available) => new(double.IsInfinity(available.Width) ? 800 : available.Width, Math.Max(190, Arrange().Bottom));
 
     private static FormattedText Write(string s, double size, IBrush brush) => new(s, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, size, brush);
     private static readonly IBrush Back = new SolidColorBrush(Color.Parse("#191A20")), Lane = new SolidColorBrush(Color.Parse("#24262E")), Wave = new SolidColorBrush(Color.Parse("#5FB8A5")),
-        ZoomBrush = new SolidColorBrush(Color.Parse("#5B4CC4")), CutBrush = new SolidColorBrush(Color.FromArgb(190, 18, 18, 22)), MarkerBrush = new SolidColorBrush(Color.Parse("#F2B84B"));
+        ZoomBrush = new SolidColorBrush(Color.Parse("#5B4CC4")), CutBrush = new SolidColorBrush(Color.FromArgb(190, 18, 18, 22)), CaptionBrush = new SolidColorBrush(Color.Parse("#3D5A80")), MarkerBrush = new SolidColorBrush(Color.Parse("#F2B84B"));
 
     public override void Render(DrawingContext c)
     {
         var p = _edit.Current; var width = Bounds.Width;
-        var (items, video, zoomTop, noteTop, bottom) = Arrange();
+        var (items, video, captionTop, zoomTop, noteTop, bottom) = Arrange();
         c.FillRectangle(Back, new Rect(Bounds.Size));
         void Name(string s, double y) => c.DrawText(Write(s, 11, Ui.Dim), new Point(10, y));
-        Name("Markers", Ruler + 2); Name("Video", video + 14); Name("Zoom", zoomTop + 3); Name("Markup", noteTop + 3);
+        Name("Markers", Ruler + 2); Name("Video", video + 14); Name("Zoom", zoomTop + 3); Name("Markup", noteTop + 3); if (zoomTop > captionTop) Name("Captions", captionTop + 3);
         for (var i = 0; i < p.AudioTracks.Count; i++) Name(p.AudioTracks[i].Name is { Length: > 13 } n ? n[..12] + "…" : p.AudioTracks[i].Name, video + Video + Gap + i * (Sound + Gap) + 9);
 
         using var clip = c.PushClip(new Rect(Label - 7, 0, Math.Max(0, width - Label + 7), Math.Max(bottom, Bounds.Height)));
@@ -163,9 +166,9 @@ internal sealed class TimelineView : Control
                 c.DrawGeometry(MarkerBrush, outline, g);
                 continue;
             }
-            var brush = e is AnnotationEvent a && Color.TryParse(a.Color, out var col) ? new SolidColorBrush(col, 0.75) : ZoomBrush;
+            var brush = e is AnnotationEvent a && Color.TryParse(a.Color, out var col) ? new SolidColorBrush(col, 0.75) : e is CaptionEvent k2 ? (Timeline.IsRemoved(p, k2.Start + k2.Duration / 2) ? Lane : CaptionBrush) : ZoomBrush;
             c.DrawRectangle(brush, outline, b, 3, 3);
-            var text = e is AnnotationEvent n ? n.Shape + (n.Text is { Length: > 0 } ? ": " + n.Text.ReplaceLineEndings(" ") : "") : e is ZoomEvent z ? $"{z.Scale:0.0}×{(z.Automatic ? " auto" : "")}" : "";
+            var text = e is AnnotationEvent n ? n.Shape + (n.Text is { Length: > 0 } ? ": " + n.Text.ReplaceLineEndings(" ") : "") : e is ZoomEvent z ? $"{z.Scale:0.0}×{(z.Automatic ? " auto" : "")}" : e is CaptionEvent said ? said.Text.ReplaceLineEndings(" ") : "";
             if (b.Width > 30) using (c.PushClip(b.Deflate(2))) c.DrawText(Write(text, 11, Brushes.White), new Point(b.X + 6, b.Y + 3));
         }
         var px = X(Position);
@@ -180,7 +183,7 @@ internal sealed class TimelineView : Control
         var at = a.GetPosition(this);
         if (!a.GetCurrentPoint(this).Properties.IsLeftButtonPressed || at.X < Label - 7) return;
         a.Pointer.Capture(this); a.Handled = true;
-        var (items, video, zoomTop, _, _) = Arrange();
+        var (items, video, _, zoomTop, _, _) = Arrange();
         var hit = at.Y >= Ruler ? items.LastOrDefault(i => i.Box.Inflate(new Thickness(3, 0)).Contains(at)) : null;
         if (hit is not null)
         {

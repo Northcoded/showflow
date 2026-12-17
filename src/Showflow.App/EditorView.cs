@@ -25,6 +25,10 @@ internal sealed class EditorView : UserControl
     private readonly TimelineView _timeline;
     private readonly Dictionary<string, Button> _toolButtons = [];
     private readonly StackPanel _inspector = new() { Spacing = 10 };
+    private readonly ScrollViewer _inspectorScroll;
+    private readonly TranscriptView _transcript;
+    private readonly ContentControl _side = new();
+    private readonly Button _details, _words;
     private readonly TextBlock _time = Ui.Text("", 13), _status = Ui.Text("", 12, color: Ui.Dim);
     private readonly Button _play, _undo, _redo;
     private readonly DispatcherTimer _autosave;
@@ -47,7 +51,13 @@ internal sealed class EditorView : UserControl
         _timeline = new TimelineView(_edit);
         _play = Ui.Button("Play", TogglePlay, "Space"); _play.MinWidth = 70;
         _undo = Ui.Button("Undo", _edit.Undo, "Ctrl+Z"); _redo = Ui.Button("Redo", _edit.Redo, "Ctrl+Y");
+        _inspectorScroll = new ScrollViewer { Content = _inspector };
+        _transcript = new TranscriptView(_edit);
+        _details = Ui.Button("Details", () => ShowSide(false)); _words = Ui.Button("Transcript", () => ShowSide(true), "Read, correct and cut the video by its words");
+        _transcript.Go += t => _ = SeekAsync(t);
+        _transcript.TranscribeRequested += () => _ = Ui.Guard(_transcript, TranscribeAsync);
         Content = Build(p);
+        ShowSide(false);
 
         _player.FrameReady += f =>
         {
@@ -93,11 +103,11 @@ internal sealed class EditorView : UserControl
                      _play, Ui.Button("‹ Frame", () => _player.StepAsync(-1), "Left arrow"), Ui.Button("Frame ›", () => _player.StepAsync(1), "Right arrow"), rate, _time,
                      Ui.Button("Add marker", AddMarker, "M"), Ui.Button("Split", Split, "S"), Ui.Button("Trim start", () => _edit.Apply(Timeline.TrimStart(_edit.Current, _player.Position)), "Cuts everything before the playhead (I)"),
                      Ui.Button("Trim end", () => _edit.Apply(Timeline.TrimEnd(_edit.Current, _player.Position)), "Cuts everything after the playhead (O)"),
-                     Ui.Button("Cut silences", CutSilences, "Cuts long pauses in the microphone track; undo brings them back"), Ui.Button("Suggest zooms", SuggestZooms, "Adds zooms around recorded mouse clicks"),
+                     Ui.Button("Cut silences", CutSilences, "Cuts long pauses in the microphone track; undo brings them back"), Ui.Button("Suggest zooms", SuggestZooms, "Adds zooms around recorded mouse clicks"), Ui.Button("Transcribe…", TranscribeAsync, "Turns speech into captions on this computer"),
                      Ui.Button("−", () => _timeline.Zoom(1 / 1.5), "Shows more of the timeline"), Ui.Button("+", () => _timeline.Zoom(1.5), "Ctrl + mouse wheel")
                  }) { c.Margin = new Thickness(0, 0, 6, 4); transport.Children.Add(c); }
 
-        var side = new Border { Classes = { "panel" }, Width = 270, Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(16), Child = new ScrollViewer { Content = _inspector } };
+        var side = new Border { Classes = { "panel" }, Width = 300, Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(16), Child = SidePanel() };
         var middle = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12, Margin = new Thickness(12, 0, 0, 0) };
         Grid.SetColumn(side, 1); middle.Children.Add(_video); middle.Children.Add(side);
         var grid = new Grid { RowDefinitions = new("Auto,Auto,3*,Auto,Auto,1.3*") };
@@ -105,6 +115,42 @@ internal sealed class EditorView : UserControl
         Control[] rows = [top, tools, middle, transport, splitter, new ScrollViewer { Content = _timeline }];
         for (var i = 0; i < rows.Length; i++) { Grid.SetRow(rows[i], i); grid.Children.Add(rows[i]); }
         return grid;
+    }
+
+    private Control SidePanel()
+    {
+        var tabs = Ui.Row(_details, _words); tabs.Margin = new Thickness(0, 0, 0, 12);
+        DockPanel.SetDock(tabs, Dock.Top);
+        return new DockPanel { Children = { tabs, _side } };
+    }
+    private void ShowSide(bool transcript)
+    {
+        _side.Content = transcript ? _transcript : _inspectorScroll;
+        foreach (var (b, on) in new[] { (_details, !transcript), (_words, transcript) }) { b.Opacity = on ? 1 : 0.55; b.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal; }
+        if (transcript) _transcript.Refresh();
+    }
+
+    private async Task TranscribeAsync()
+    {
+        await _player.PauseAsync();
+        var p = _edit.Current;
+        if (p.AudioTracks.Count == 0) throw new InvalidOperationException("This recording has no sound to transcribe.");
+        var models = Transcriber.Models; var ready = models.LastOrDefault(m => m.IsHere) ?? models[1];
+        var model = Ui.Choice(models, ready);
+        var language = Ui.Choice(Transcriber.Languages.Select(l => l.Name), "English");
+        var track = Ui.Choice(p.AudioTracks.Select(t => t.Name), (p.AudioTracks.FirstOrDefault(t => t.Kind == AudioKind.Microphone) ?? p.AudioTracks[0]).Name);
+        if (!await Choose("Transcribe speech", "Transcribe", Ui.Labeled("Listen to", track), Ui.Labeled("Language", language), Ui.Labeled("Model", model),
+                Ui.Text("This happens on your computer; the recording is never uploaded. The model is downloaded once from huggingface.co and then works offline." +
+                    (Captions.Of(p).Any() ? " The current captions will be replaced; undo brings them back." : ""), 12, color: Ui.Dim))) return;
+        var chosen = (SpeechModel)model.SelectedItem!; var stream = p.AudioTracks[Math.Max(0, track.SelectedIndex)].StreamIndex;
+        var code = Transcriber.Languages[Math.Max(0, language.SelectedIndex)].Code;
+        if (!chosen.IsHere) await Dialogs.Progress(this, "Downloading the speech model", (progress, ct) => Transcriber.DownloadAsync(chosen, progress, ct));
+        List<CaptionEvent> found = [];
+        await Dialogs.Progress(this, "Transcribing", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, stream, chosen, code, progress, ct));
+        if (found.Count == 0) throw new InvalidOperationException("No speech was found in that track.");
+        _edit.Apply(_edit.Current with { Events = [.. _edit.Current.Events.Where(e => e is not CaptionEvent), .. found] });
+        _status.Text = $"{found.Count} captions";
+        ShowSide(true);
     }
 
     private IReadOnlyList<CursorSample>? LoadCursor(RecordingProject p)
@@ -142,6 +188,7 @@ internal sealed class EditorView : UserControl
     private void UpdateTime()
     {
         _timeline.SetPosition(_player.Position, _player.IsPlaying);
+        if (_side.Content == _transcript) _transcript.Follow(_player.Position, _player.IsPlaying);
         _time.Text = $"{TimeText.Format(_player.Position)} / {TimeText.Format(_edit.Current.Duration)}   finished: {TimeText.Format(Timeline.OutputDuration(_edit.Current))}";
     }
     private async Task TogglePlay() { if (_player.IsPlaying) { await _player.PauseAsync(); _player.ShowCurrent(); } else { ChooseTool(null); _player.Play(); } }
@@ -157,6 +204,7 @@ internal sealed class EditorView : UserControl
         _ = _player.UpdateAsync(_edit.Current);
         _timeline.InvalidateMeasure(); _timeline.InvalidateVisual();
         RefreshButtons(); UpdateTime();
+        if (_side.Content == _transcript) _transcript.Refresh();
     }
     private void RefreshButtons()
     {
@@ -173,6 +221,7 @@ internal sealed class EditorView : UserControl
     private void Select(Guid? id, int? clip)
     {
         _video.Selected = _timeline.Selected = id; _timeline.SelectedClip = clip;
+        if ((id is not null || clip is not null) && _side.Content == _transcript) ShowSide(false);
         ShowInspector(); _timeline.InvalidateVisual(); _video.Compose();
     }
 
@@ -282,7 +331,7 @@ internal sealed class EditorView : UserControl
         if (e is not null)
         {
             var id = e.Id;
-            items.Add(Ui.Text(e switch { AnnotationEvent a => a.Shape == AnnotationShape.Rectangle ? "Box" : a.Shape.ToString(), ZoomEvent => "Zoom", MarkerEvent => "Marker", _ => "Item" }, 17, true));
+            items.Add(Ui.Text(e switch { AnnotationEvent a => a.Shape == AnnotationShape.Rectangle ? "Box" : a.Shape.ToString(), ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", _ => "Item" }, 17, true));
             items.Add(Ui.Labeled(e is MarkerEvent ? "Time" : "Appears at", Ui.Field(TimeText.Format(e.Start), s =>
             {
                 if (!TimeText.TryParse(s, out var t) || t >= p.Duration) return false;
@@ -329,6 +378,12 @@ internal sealed class EditorView : UserControl
                 var label = new TextBox { Text = m.Label }; label.TextChanged += (_, _) => { if (label.Text != m.Label) Change<MarkerEvent>(m.Id, x => x with { Label = label.Text ?? "" }, "label"); };
                 var notes = new TextBox { Text = m.Notes, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 }; notes.TextChanged += (_, _) => { if ((notes.Text ?? "") != (m.Notes ?? "")) Change<MarkerEvent>(m.Id, x => x with { Notes = notes.Text }, "notes"); };
                 items.Add(Ui.Labeled("Chapter title", label)); items.Add(Ui.Labeled("Instructions for the guide", notes));
+                if (Captions.SaidAt(p, m) is { Length: > 0 } said) items.Add(Ui.Button("Use what was said", () => { Change<MarkerEvent>(m.Id, x => x with { Notes = said }, "said"); ShowInspector(); }, said));
+                break;
+            case CaptionEvent c:
+                var words = new TextBox { Text = c.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80 }; words.TextChanged += (_, _) => { if (words.Text != c.Text) Change<CaptionEvent>(c.Id, x => x with { Text = words.Text ?? "" }, "caption"); };
+                items.Add(Ui.Labeled("Words", words));
+                items.Add(Ui.Button("Cut this sentence", () => _edit.Apply(Timeline.RemoveRange(_edit.Current, c.Start, c.End)), "Removes it from the finished video"));
                 break;
         }
         if (e is not null) { items.Add(Ui.Button("Delete", DeleteSelected, "Delete key")); return; }
@@ -345,6 +400,7 @@ internal sealed class EditorView : UserControl
         items.Add(Ui.Text("Project", 17, true));
         items.Add(Ui.Labeled("Client", Ui.Field(p.Client ?? "", s => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Client = s.Trim() }); } finally { _fromInspector = false; } return true; })));
         if (p.Events.OfType<ClickEvent>().Any()) items.Add(Ui.Check("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v })));
+        if (Captions.Of(p).Any()) items.Add(Ui.Check("Show captions in the video", p.BurnCaptions, v => _edit.Apply(_edit.Current with { BurnCaptions = v })));
         for (var n = 0; n < p.AudioTracks.Count; n++)
         {
             var (t, k) = (p.AudioTracks[n], n);
@@ -401,10 +457,13 @@ internal sealed class EditorView : UserControl
         var format = Ui.Choice(Enum.GetValues<ExportFormat>(), s.Format); var quality = Ui.Choice(Enum.GetValues<ExportQuality>(), s.Quality);
         var size = Ui.Choice(sizes.Select(x => x.Name), sizes.FirstOrDefault(x => x.H == s.Height, sizes[0]).Name);
         var gpu = Ui.Check("Use the graphics card if it can (MP4 only)", s.HardwareEncoding);
-        if (!await Choose("Export video", "Choose where to save…", Ui.Labeled("Format", format), Ui.Labeled("Size", size), Ui.Labeled("Quality", quality), gpu,
+        var burn = Ui.Check("Show captions in the video", p.BurnCaptions); var srt = Ui.Check("Also save a subtitle file (.srt)", s.SubtitleFile);
+        burn.IsVisible = srt.IsVisible = Captions.Of(p).Any();
+        if (!await Choose("Export video", "Choose where to save…", Ui.Labeled("Format", format), Ui.Labeled("Size", size), Ui.Labeled("Quality", quality), gpu, burn, srt,
                 Ui.Text($"Finished length: {TimeText.Format(Timeline.OutputDuration(p))}. Chapters go into MP4 and WebM files.", 12, color: Ui.Dim))) return;
-        s = new ExportSettings { Format = (ExportFormat)format.SelectedItem!, Quality = (ExportQuality)quality.SelectedItem!, Height = sizes.First(x => x.Name == (string)size.SelectedItem!).H, HardwareEncoding = gpu.IsChecked == true };
-        if (s != _edit.Current.Export) _edit.Apply(_edit.Current with { Export = s });
+        s = new ExportSettings { Format = (ExportFormat)format.SelectedItem!, Quality = (ExportQuality)quality.SelectedItem!, Height = sizes.First(x => x.Name == (string)size.SelectedItem!).H, HardwareEncoding = gpu.IsChecked == true, SubtitleFile = srt.IsChecked == true };
+        var show = burn.IsChecked == true;
+        if (s != _edit.Current.Export || show != p.BurnCaptions) _edit.Apply(_edit.Current with { Export = s, BurnCaptions = show });
         p = _edit.Current;
         if (await SavePathAsync("Export video", s.Format switch { ExportFormat.WebM => "webm", ExportFormat.Gif => "gif", _ => "mp4" }, s.Format.ToString()) is not { } path) return;
         await Dialogs.Progress(this, "Exporting video", (progress, ct) => Exporter.ExportAsync(p, _file, _cursor, path, progress, ct));

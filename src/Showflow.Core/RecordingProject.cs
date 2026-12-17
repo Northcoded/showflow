@@ -9,7 +9,7 @@ namespace Showflow.Core;
 /// </summary>
 public sealed record RecordingProject
 {
-    public const int CurrentSchema = 2;
+    public const int CurrentSchema = 3;
     public int SchemaVersion { get; init; } = CurrentSchema;
     public Guid Id { get; init; } = Guid.NewGuid();
     public string Title { get; init; } = "Untitled recording";
@@ -33,6 +33,8 @@ public sealed record RecordingProject
     public List<Clip> Clips { get; init; } = [];
     public List<EditorEvent> Events { get; init; } = [];
     public bool ShowClicks { get; init; } = true;
+    /// <summary>Draws the captions into the picture, in the preview and in the exported video.</summary>
+    public bool BurnCaptions { get; init; }
     public ExportSettings Export { get; init; } = new();
 }
 
@@ -67,6 +69,8 @@ public sealed record ExportSettings
     /// <summary>Output height, or 0 for the recording's own size.</summary>
     public int Height { get; init; }
     public bool HardwareEncoding { get; init; }
+    /// <summary>Writes a subtitle file (.srt) next to the video.</summary>
+    public bool SubtitleFile { get; init; }
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
@@ -74,6 +78,7 @@ public sealed record ExportSettings
 [JsonDerivedType(typeof(ZoomEvent), "zoom")]
 [JsonDerivedType(typeof(AnnotationEvent), "annotation")]
 [JsonDerivedType(typeof(ClickEvent), "click")]
+[JsonDerivedType(typeof(CaptionEvent), "caption")]
 public abstract record EditorEvent
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -101,6 +106,12 @@ public sealed record ZoomEvent : EditorEvent
     public double EaseSeconds { get; init; } = 0.6;
     public bool FollowCursor { get; init; }
     public bool Automatic { get; init; }
+}
+
+/// <summary>Words spoken in this part of the recording.</summary>
+public sealed record CaptionEvent : EditorEvent
+{
+    public string Text { get; init; } = "";
 }
 
 public sealed record ClickEvent : EditorEvent

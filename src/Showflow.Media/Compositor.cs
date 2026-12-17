@@ -20,6 +20,7 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
     private bool Visible(EditorEvent e, TimeSpan t) => e switch
     {
         AnnotationEvent a => a.IsActiveAt(t),
+        CaptionEvent c => project.BurnCaptions && c.IsActiveAt(t) && !string.IsNullOrWhiteSpace(c.Text),
         ClickEvent c => project.ShowClicks && t >= c.Start && t < c.Start + Ripple,
         _ => false
     };
@@ -47,6 +48,31 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
                 canvas.DrawCircle((float)(c.X * width), (float)(c.Y * height), height * (0.008f + 0.03f * p), ring);
             }
         canvas.Restore();
+        // Captions belong to the finished picture, so the camera does not move them.
+        if (_events.OfType<CaptionEvent>().LastOrDefault(c => Visible(c, t)) is { } caption) DrawCaption(canvas, caption.Text, width, height);
+    }
+
+    private static void DrawCaption(SKCanvas canvas, string text, int width, int height)
+    {
+        using var paint = new SKPaint { Typeface = Font, TextSize = Math.Min(height * 0.042f, width * 0.034f), IsAntialias = true, SubpixelText = true, Color = SKColors.White, TextAlign = SKTextAlign.Center };
+        var lines = new List<string>();
+        foreach (var paragraph in text.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = "";
+            foreach (var word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (line.Length > 0 && paint.MeasureText(line + " " + word) > width * 0.76f) { lines.Add(line); line = word; }
+                else line = line.Length == 0 ? word : line + " " + word;
+            }
+            if (line.Length > 0) lines.Add(line);
+        }
+        if (lines.Count == 0) return;
+        var step = paint.TextSize * 1.3f; var pad = paint.TextSize * 0.45f;
+        var w = lines.Max(paint.MeasureText) / 2 + pad * 1.6f; var bottom = height * 0.95f; var top = bottom - lines.Count * step - pad * 1.4f;
+        using var back = new SKPaint { IsAntialias = true, Color = new SKColor(0, 0, 0, 190) };
+        canvas.DrawRoundRect(new SKRect(width / 2f - w, top, width / 2f + w, bottom), pad, pad, back);
+        for (var i = 0; i < lines.Count; i++)
+            canvas.DrawText(lines[i], width / 2f, top + pad * 0.7f + (i + 0.5f) * step - (paint.FontMetrics.Ascent + paint.FontMetrics.Descent) / 2, paint);
     }
 
     public static SKRect RectOf(AnnotationEvent a, float w, float h)

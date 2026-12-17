@@ -54,7 +54,7 @@ public class ProjectStoreTests
                   "Events": [ { "type": "marker", "Label": "Intro", "Kind": "Chapter", "Id": "{{Guid.NewGuid()}}", "Start": "00:00:05", "Duration": "00:00:00" } ] }
                 """);
             var p = Assert.Single(await new LocalProjectStore(root).ListAsync());
-            Assert.Equal((2, "Old", "screen.mp4", ProjectState.Ready), (p.SchemaVersion, p.Title, p.ScreenRecording, p.State));
+            Assert.Equal((RecordingProject.CurrentSchema, "Old", "screen.mp4", ProjectState.Ready), (p.SchemaVersion, p.Title, p.ScreenRecording, p.State));
             Assert.Equal("Intro", Assert.IsType<MarkerEvent>(p.Events[0]).Label);
         }
         finally { Directory.Delete(root, true); }

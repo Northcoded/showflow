@@ -60,6 +60,7 @@ public sealed class LocalProjectStore
         if (version > RecordingProject.CurrentSchema)
             throw new NotSupportedException("This project was made by a newer version of Showflow.");
         if (version < 2) node.Remove("MicrophoneRecording"); // 1 -> 2: audio became tracks inside the recording file
+        // 2 -> 3: captions were added. Nothing to change, but older versions must not open and then lose them.
         node["SchemaVersion"] = RecordingProject.CurrentSchema;
         return node.Deserialize<RecordingProject>(JsonOptions) ?? throw new JsonException("Empty project.");
     }

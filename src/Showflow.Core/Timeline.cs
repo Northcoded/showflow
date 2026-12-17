@@ -51,6 +51,13 @@ public static class Timeline
             c.Start + c.Length / 2 is var mid && mid >= from && mid < to ? c with { Removed = true } : c).ToList();
         return clips.All(c => c.Removed) ? p : q with { Clips = clips };
     }
+    /// <summary>Puts back whatever was cut inside a range, and nothing outside it.</summary>
+    public static RecordingProject RestoreRange(RecordingProject p, TimeSpan from, TimeSpan to)
+    {
+        if (to <= from) return p;
+        var q = Split(Split(p, from), to);
+        return q with { Clips = ClipsOf(q).Select(c => c.Start + c.Length / 2 is var mid && mid >= from && mid < to ? c with { Removed = false } : c).ToList() };
+    }
     public static RecordingProject TrimStart(RecordingProject p, TimeSpan t) => RemoveRange(p, TimeSpan.Zero, t);
     public static RecordingProject TrimEnd(RecordingProject p, TimeSpan t) => RemoveRange(p, t, p.Duration);
 

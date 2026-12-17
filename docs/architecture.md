@@ -22,6 +22,8 @@
 
 **FFmpeg as a program, not a library.** A codec crash cannot take the window down, packaging is one file, and the same binary decodes the preview and the export. The cost is a short delay when scrubbing and at each cut in the preview.
 
+**Speech recognition runs in a second Showflow process** (`--transcribe`), so a crash in it cannot take unsaved work down. Captions are ordinary timeline events, which is why dragging, undo and cutting needed no special handling. Words recognised where the track is silent are dropped, because Whisper invents phrases in silence.
+
 ## Capture
 
 | System | Picture | Sound |
@@ -34,7 +36,7 @@ The Wayland helper asks for permission with the desktop's own dialog every time.
 
 ## Privacy
 
-Nothing is uploaded. The keyboard is never read. Mouse clicks are recorded only while recording, only on Windows and X11. Redactions never fade in or out, and tests check that no detail survives them. Opening a `.showflow` file can only write inside that project's own folder.
+Nothing is uploaded. The one thing ever fetched is a speech model, when asked, checked against its published SHA-256. The keyboard is never read. Mouse clicks are recorded only while recording, only on Windows and X11. Redactions never fade in or out, and tests check that no detail survives them. Opening a `.showflow` file can only write inside that project's own folder.
 
 ## Testing
 

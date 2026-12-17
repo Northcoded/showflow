@@ -2,7 +2,7 @@
 
 **Make every walkthrough worth watching.**
 
-Record your screen, mark it up, zoom in, cut the mistakes and export, in one private desktop application for Windows and Linux. Nothing is uploaded and nothing else needs installing.
+Record your screen, mark it up, zoom in, cut the mistakes and export, in one private desktop application for Windows and Linux. Nothing is uploaded and nothing else needs installing. The only download is the speech model, once, if you use transcription.
 
 **Status: working proof of concept.** [BACKLOG.md](BACKLOG.md) says exactly what is tested, what still needs trying on real hardware, and what is missing.
 
@@ -16,7 +16,8 @@ Download `Showflow.exe` or `Showflow.AppImage` from the newest [release](https:/
 2. Use the small window to pause, add markers or stop. The recording is saved and opened.
 3. Choose **Box** (or another tool) and drag on the picture. Drag its ends on the timeline to set when it appears.
 4. Choose **Zoom** and drag around the part to enlarge.
-5. **Export video**, or **Make guide** for step-by-step instructions with a picture per marker.
+5. **Transcribe** turns what you said into text, on your own computer. In the **Transcript** panel you can correct it, or cut a sentence out of the video.
+6. **Export video**, or **Make guide** for step-by-step instructions with a picture per marker.
 
 | Key | Action | Key | Action |
 |---|---|---|---|
