@@ -11,7 +11,12 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
 {
     private readonly EditorEvent[] _events = project.Events.OrderBy(e => e.Start).ToArray();
     private static readonly TimeSpan Ripple = TimeSpan.FromMilliseconds(450);
-    private static readonly SKTypeface Font = SKTypeface.FromFamilyName(null, SKFontStyle.Bold) ?? SKTypeface.Default;
+    private static readonly SKTypeface Font = LoadFont();
+    private static SKTypeface LoadFont()
+    {
+        using var s = typeof(Compositor).Assembly.GetManifestResourceStream("label.ttf");
+        return (s is null ? null : SKTypeface.FromStream(s)) ?? SKTypeface.FromFamilyName(null, SKFontStyle.Bold) ?? SKTypeface.Default;
+    }
 
     public CameraView ViewAt(TimeSpan t) => Camera.At(_events, t, cursor);
 

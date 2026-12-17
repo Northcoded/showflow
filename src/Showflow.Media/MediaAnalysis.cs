@@ -44,6 +44,22 @@ public static class MediaAnalysis
         return list;
     }
 
+    /// <summary>A small picture that stands for the recording in the library, with its markup.</summary>
+    public static async Task WriteCoverAsync(RecordingProject p, string file, string destination)
+    {
+        // Not the very first moment, which is often an empty desktop.
+        var first = Timeline.Kept(p).FirstOrDefault() ?? new Clip(TimeSpan.Zero, p.Duration);
+        var t = first.Start + first.Length * 0.3;
+        int h = Math.Min(540, p.Height) & ~1, w = Math.Max(2, p.Width * h / p.Height & ~1);
+        var raw = await Frames.GrabAsync(file, t, w, h, p.Duration) ?? throw new MediaException("No picture.");
+        using var source = new SkiaSharp.SKBitmap(new SkiaSharp.SKImageInfo(w, h, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque));
+        System.Runtime.InteropServices.Marshal.Copy(raw, 0, source.GetPixels(), raw.Length);
+        using var surface = SkiaSharp.SKSurface.Create(source.Info);
+        new Compositor(p).Draw(surface.Canvas, source, w, h, t);
+        using var image = surface.Snapshot(); using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 85);
+        await File.WriteAllBytesAsync(destination, data.ToArray());
+    }
+
     /// <summary>Quiet stretches of a track, trimmed a little so that words are never clipped.</summary>
     public static IReadOnlyList<(TimeSpan From, TimeSpan To)> Silences(float[] peaks, double threshold = 0.02, double minimum = 1.2, double margin = 0.25)
     {

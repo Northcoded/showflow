@@ -44,8 +44,8 @@ internal sealed class RetakeDialog : Window
         _use = Ui.Button("Use this take", () => Close(true));
         _listen.IsEnabled = _use.IsEnabled = false;
         var cancel = new Button { Content = "Cancel", IsCancel = true }; cancel.Click += (_, _) => Close(false);
-        Content = new Border { Padding = new Thickness(24), Child = Ui.Column(Ui.Text("Re-record a sentence", 18, true),
-            Ui.Labeled("What to say. Change it here if you say something different.", _text), Ui.Labeled("Microphone", _mic), _level, _status, Ui.Row(_record, _listen, _use, cancel)) };
+        Content = new Border { Padding = new Thickness(24), Child = Dialogs.Spaced(Ui.Text("Re-record a sentence", 18, true),
+            Ui.Labeled("What to say. Change it here if you say something different.", _text), Ui.Labeled("Microphone", _mic), _level, _status, Dialogs.Right(cancel, _listen, _use, _record)) };
         _status.Width = 380; _status.MinHeight = 36; // the window keeps its size whatever is said here
         _meter = new DispatcherTimer(TimeSpan.FromMilliseconds(60), DispatcherPriority.Normal, (_, _) => _level.Value = _recorder is { } r ? Math.Sqrt(r.Level) : 0);
         Opened += async (_, _) =>
@@ -77,11 +77,12 @@ internal sealed class RetakeDialog : Window
             {
                 if (_mic.SelectedItem is not AudioDevice mic) throw new InvalidOperationException("Choose a microphone first.");
                 _listen.IsEnabled = _use.IsEnabled = _mic.IsEnabled = false; _length = null;
+                _use.Classes.Remove("primary"); if (!_record.Classes.Contains("primary")) _record.Primary();
                 _status.Text = "Opening the microphone…";
                 try { _recorder = await VoiceRecorder.StartAsync(mic, _file); }
                 catch { _mic.IsEnabled = true; _status.Text = "That microphone could not be used."; throw; }
                 AppSettings.Change(s => s with { Microphone = mic.Id });
-                _record.Content = "Stop"; _status.Text = "Speak now"; _status.Foreground = Brushes.White; _status.FontWeight = FontWeight.Bold;
+                _record.Content = "Stop"; _status.Text = "Speak now"; _status.Foreground = Ui.Ink; _status.FontWeight = FontWeight.Bold;
                 _meter.Start();
                 return;
             }
@@ -91,6 +92,7 @@ internal sealed class RetakeDialog : Window
             catch { _status.Text = "That take cannot be used."; throw; }
             _listen.IsEnabled = _use.IsEnabled = true;
             _status.Text = Summary(_room);
+            _record.Classes.Remove("primary"); _use.Primary(); // the next step is now to use it
         }
         finally { _busy = false; }
     }

@@ -9,6 +9,8 @@
 | [NAudio](https://github.com/naudio/NAudio) | MIT | Windows sound capture |
 | [OpenAL Soft](https://openal-soft.org) | LGPL 2 or later | Sound playback, as a replaceable library |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) through [Whisper.net](https://github.com/sandrohanea/whisper.net) | MIT | Speech recognition. Models are downloaded on request and are not included |
-| [Inter](https://rsms.me/inter/) | OFL 1.1 | Font |
+| [Figtree](https://github.com/erikdkennedy/figtree) | OFL 1.1, see `src/Showflow.App/Fonts/OFL.txt` | Typeface |
+| [Inter](https://rsms.me/inter/) | OFL 1.1 | Fallback typeface |
+| [Lucide](https://lucide.dev) | ISC | Icons |
 
 On Linux, the capture helper uses the system's own PipeWire and GLib.

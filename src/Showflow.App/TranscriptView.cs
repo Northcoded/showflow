@@ -23,9 +23,9 @@ internal sealed class TranscriptView : UserControl
     {
         _edit = edit;
         _empty = Ui.Column(Ui.Text("No transcript yet", 17, true), Ui.Text("Turn what you said into text. You can then cut the video by its words, add captions and fill in guides.", 13, color: Ui.Dim),
-            Ui.Button("Transcribe…", () => TranscribeRequested?.Invoke()).Primary());
+            Ui.Button("Write a transcript…", () => TranscribeRequested?.Invoke()).With(Icons.Speech));
         _list.ItemTemplate = new FuncDataTemplate<Row>((r, _) => r is null ? new Panel() : Build(r));
-        _list.Styles.Add(new Avalonia.Styling.Style(x => Avalonia.Styling.Selectors.OfType<ListBoxItem>(x)) { Setters = { new Avalonia.Styling.Setter(PaddingProperty, new Thickness(4, 5)) } });
+        _list.Styles.Add(new Avalonia.Styling.Style(x => Avalonia.Styling.Selectors.OfType<ListBoxItem>(x)) { Setters = { new Avalonia.Styling.Setter(PaddingProperty, new Thickness(4, 4)) } });
         Content = new Panel { Children = { _list, _empty } };
     }
 
@@ -51,20 +51,20 @@ internal sealed class TranscriptView : UserControl
     private Control Build(Row r)
     {
         var text = (_edit.Current.Events.FirstOrDefault(e => e.Id == r.Id) as CaptionEvent)?.Text ?? "";
-        var go = new Button { Content = TimeText.Format(r.Start), FontSize = 11, Padding = new Thickness(6, 2) };
+        var go = new Button { Content = new TextBlock { Text = r.Start.ToString(r.Start.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss"), FontSize = 13, FontFeatures = Ui.Digits }, Classes = { "quiet", "small" }, Foreground = Ui.Dim };
+        ToolTip.SetTip(go, "Go to this moment");
         go.Click += (_, _) => Go?.Invoke(r.Start);
-        var cut = new Button { Content = r.Removed ? "Put back" : "Cut", FontSize = 11, Padding = new Thickness(6, 2) };
-        ToolTip.SetTip(cut, r.Removed ? "Returns this sentence to the video" : "Removes this sentence from the video");
-        cut.Click += (_, _) => _edit.Apply(r.Removed ? Timeline.RestoreRange(_edit.Current, r.Start, r.End) : Timeline.RemoveRange(_edit.Current, r.Start, r.End));
-        var box = new TextBox { Text = text, TextWrapping = TextWrapping.Wrap, AcceptsReturn = false, FontSize = 13, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(2), Opacity = r.Removed ? 0.45 : 1 };
+        var cut = Ui.IconButton(r.Removed ? Icons.Restore : Icons.Cut, r.Removed ? "Put this sentence back" : "Cut this sentence out of the video",
+            () => _edit.Apply(r.Removed ? Timeline.RestoreRange(_edit.Current, r.Start, r.End) : Timeline.RemoveRange(_edit.Current, r.Start, r.End)), 16);
+        cut.Classes.Add("small");
+        var box = new TextBox { Text = text, TextWrapping = TextWrapping.Wrap, AcceptsReturn = false, Classes = { "plain" }, Padding = new Thickness(6, 4), Opacity = r.Removed ? 0.4 : 1 };
         box.TextChanged += (_, _) =>
         {
             if (_edit.Current.Events.FirstOrDefault(e => e.Id == r.Id) is CaptionEvent c && box.Text != c.Text) _edit.ReplaceEvent(c with { Text = box.Text ?? "" }, "caption" + c.Id);
         };
-        var retake = new Button { Content = r.Retaken ? "Re-recorded" : "Re-record", FontSize = 11, Padding = new Thickness(6, 2), Margin = new Thickness(0, 0, 4, 0), IsEnabled = !r.Removed };
-        ToolTip.SetTip(retake, "Say this sentence again; the new take replaces the original voice");
-        retake.Click += (_, _) => RetakeRequested?.Invoke(r.Id);
-        if (r.Retaken) retake.Classes.Add("primary");
+        var retake = Ui.IconButton(Icons.Mic, r.Retaken ? "Re-recorded. Press to say it again." : "Say this sentence again", () => RetakeRequested?.Invoke(r.Id), 16);
+        retake.Classes.Add("small"); retake.IsEnabled = !r.Removed;
+        if (r.Retaken) retake.Foreground = Ui.Accent;
         var top = new DockPanel(); DockPanel.SetDock(cut, Dock.Right); DockPanel.SetDock(retake, Dock.Right); top.Children.Add(cut); top.Children.Add(retake); top.Children.Add(go); go.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         return new StackPanel { Spacing = 2, Children = { top, box } };
     }

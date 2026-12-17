@@ -12,6 +12,8 @@ public sealed class MainWindow : Window
     public static MainWindow? Instance { get; private set; }
     public LocalProjectStore Store { get; } = new(Environment.GetEnvironmentVariable("SHOWFLOW_PROJECTS"));
     internal Recorder Recorder { get; }
+    private readonly ContentControl _page = new() { Classes = { "page" } };
+    private readonly Panel _toasts = new() { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Margin = new Thickness(0, 9, 0, 0) };
     private readonly HomeView _home;
     private EditorView? _editor;
     private RecorderBar? _bar;
@@ -27,11 +29,13 @@ public sealed class MainWindow : Window
             await ShowAfterRecording(project);
             await Dialogs.Message(this, "Recording ended early", why + (project is null ? "" : "\n\nEverything up to that point was saved."));
         });
-        Content = _home = new HomeView(this);
+        _home = new HomeView(this);
+        Content = new Panel { Children = { _page, _toasts } };
+        Show(_home);
         Opened += async (_, _) =>
         {
             foreach (var (p, error) in await Recorder.RecoverAsync(Store))
-                _home.Say(error is null ? $"Recovered “{p.Title}”, which was cut off last time." : $"“{p.Title}” could not be recovered: {error}");
+                Toast(error is null ? $"Recovered “{p.Title}”, which was cut off last time." : $"“{p.Title}” could not be recovered: {error}");
             await _home.RefreshAsync();
         };
         Closing += async (_, e) =>
@@ -49,6 +53,28 @@ public sealed class MainWindow : Window
         };
     }
 
+    private void Show(Control page)
+    {
+        _page.Opacity = 0; _page.Content = page;
+        Dispatcher.UIThread.Post(() => _page.Opacity = 1, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>A short message that goes away by itself, with one optional thing to do about it.</summary>
+    public async void Toast(string text, string? action = null, Action? act = null)
+    {
+        var row = Ui.Row(Ui.Text(text, 14, color: Ui.OnAccent)); row.Spacing = 10;
+        var toast = new Border { Classes = { "toast" }, Child = row, Opacity = 0, RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(-14px)"), MaxWidth = 560 };
+        if (action is null) toast.Padding = new Thickness(16, 11);
+        else row.Children.Add(Ui.Button(action, () => { act?.Invoke(); _toasts.Children.Remove(toast); }));
+        _toasts.Children.Clear(); _toasts.Children.Add(toast);
+        await Task.Delay(20);
+        toast.Opacity = 1; toast.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(0px)");
+        await Task.Delay(TimeSpan.FromSeconds(action is null ? 3.5 : 7));
+        toast.Opacity = 0;
+        await Task.Delay(200);
+        _toasts.Children.Remove(toast);
+    }
+
     public async Task OpenProjectAsync(RecordingProject p)
     {
         if (p.Width == 0 || p.Duration == TimeSpan.Zero) // projects from before version 2, and new imports
@@ -57,14 +83,14 @@ public sealed class MainWindow : Window
             await Store.SaveAsync(p);
         }
         _editor = new EditorView(this, p);
-        Content = _editor;
+        Show(_editor);
         _editor.Focus();
     }
     public async Task GoHomeAsync()
     {
         if (_editor is not null) await _editor.CloseAsync();
         _editor = null;
-        Content = _home;
+        Show(_home);
         await _home.RefreshAsync();
     }
 

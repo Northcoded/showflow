@@ -12,12 +12,14 @@ Download `Showflow.exe` or `Showflow.AppImage` from the newest [release](https:/
 
 ## Use it
 
-1. Choose what to record, a microphone and, if you like, the computer's sound. Press **Start recording**. On Wayland your desktop asks what to share.
-2. Use the small window to pause, add markers or stop. The recording is saved and opened.
-3. Choose **Box** (or another tool) and drag on the picture. Drag its ends on the timeline to set when it appears.
-4. Choose **Zoom** and drag around the part to enlarge.
-5. **Transcribe** turns what you said into text, on your own computer. In the **Transcript** panel you can correct it, cut a sentence out of the video, or press **Re-record** to say it again. Speech models and the word list for product and client names are on the main screen.
-6. **Export video**, or **Make guide** for step-by-step instructions with a picture per marker.
+1. Press the round button. Showflow remembers which screen sound and microphone you used. On Wayland your desktop asks what to share.
+2. Use the small bar to pause, mark a moment, or finish. The recording is saved and opened.
+3. Press **Polish**. It cuts long pauses, improves the sound, zooms in on your clicks and writes a transcript. One undo brings everything back.
+4. To point something out, pick a tool on the left and drag on the picture. Drag its ends on the timeline to set when it shows.
+5. In the **Transcript**, correct the words, cut a sentence out, or say it again.
+6. **Export** a video, a step-by-step guide, a picture or the project file.
+
+Speech models and the word list for product and client names are at the top right of the main screen.
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -25,6 +27,7 @@ Download `Showflow.exe` or `Showflow.AppImage` from the newest [release](https:/
 | ← → | One frame (Shift: one second) | I / O | Cut everything before / after |
 | M | Add marker | Delete | Delete, cut, or put back |
 | Ctrl+Z / Ctrl+Y | Undo / redo | Esc | Deselect |
+| 1 to 7 | Pick a tool | Ctrl+wheel | Zoom the timeline |
 
 Recordings are in `%LOCALAPPDATA%\Showflow\Projects` or `~/.local/share/Showflow/Projects`.
 

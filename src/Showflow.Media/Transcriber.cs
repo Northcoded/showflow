@@ -24,7 +24,7 @@ public static class Transcriber
 {
     public static readonly SpeechModel[] Models =
     [
-        new("ggml-tiny.bin", "Fastest", 75, "Rough drafts"), new("ggml-base.bin", "Fast", 142, "Clear speech"), new("ggml-small.bin", "Accurate", 466, "Everyday use"), new("ggml-large-v3-turbo-q5_0.bin", "Most accurate", 548, "Names and accents; slowest")
+        new("ggml-tiny.bin", "Fastest", 75, "Rough drafts"), new("ggml-base.bin", "Fast", 142, "Clear speech"), new("ggml-small.bin", "Accurate", 466, "Everyday use"), new("ggml-large-v3-turbo-q5_0.bin", "Most accurate", 548, "Best with names and accents, but slowest")
     ];
     public static readonly (string Code, string Name)[] Languages =
         [("en", "English"), ("fr", "French"), ("es", "Spanish"), ("de", "German"), ("it", "Italian"), ("pt", "Portuguese"), ("nl", "Dutch"), ("hi", "Hindi"), ("auto", "Detect it")];

@@ -144,6 +144,24 @@ public static class SelfTest
                 Check(times.Count == 1 && times[0] == TimeSpan.FromSeconds(3), "scrubs to a chosen moment");
             }
 
+            // Smoothness: playing across three cuts must not stall, and a scrub picture must be there almost at once.
+            {
+                var cuts = p; foreach (var at in new[] { 0.8, 1.6, 2.4 }) cuts = Timeline.RemoveRange(cuts, TimeSpan.FromSeconds(at), TimeSpan.FromSeconds(at + 0.3));
+                await using var player = new PreviewPlayer(cuts, media);
+                var clock = System.Diagnostics.Stopwatch.StartNew(); double last = 0, worst = 0; var shown = 0; var wrong = 0;
+                player.FrameReady += f =>
+                {
+                    var now = clock.Elapsed.TotalSeconds; if (shown++ > 0) worst = Math.Max(worst, now - last); last = now;
+                    if (Timeline.IsRemoved(cuts, f.Time)) wrong++;
+                };
+                player.Play(); await Task.Delay(3600); await player.PauseAsync();
+                Check(worst < 0.2 && shown > 40 && wrong == 0, $"plays straight across cuts (longest wait between pictures {worst * 1000:0} ms, {shown} pictures, {wrong} from cut parts)");
+                var cache = await ScrubCache.OpenAsync(media, CancellationToken.None);
+                cache.Nearest(TimeSpan.FromSeconds(1));
+                clock.Restart(); for (var i = 0; i < 20; i++) cache.Nearest(TimeSpan.FromSeconds(i * 0.2));
+                Check(Math.Abs(cache.Count / 10.0 - p.Duration.TotalSeconds) < 0.5 && clock.Elapsed.TotalMilliseconds / 20 < 40, $"scrubbing shows a picture in {clock.Elapsed.TotalMilliseconds / 20:0.0} ms ({cache.Count} pictures)");
+            }
+
             // Steps 10-13: marker, red box from 1 s to 2 s, a privacy mask, a zoom, and one cut.
             TimeSpan S(double x) => TimeSpan.FromSeconds(x);
             var box = new AnnotationEvent { Start = S(1), Duration = S(1), X = 0.25, Y = 0.25, Width = 0.5, Height = 0.5, Color = "#FF0000", Thickness = 20, Animate = false };

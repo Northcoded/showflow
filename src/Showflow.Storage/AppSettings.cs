@@ -8,7 +8,13 @@ public sealed record AppSettings
     public string? SpeechModel { get; init; }
     public string Language { get; init; } = "en";
     public string Words { get; init; } = "";
+    /// <summary>The last microphone used; "" means recording without one.</summary>
     public string? Microphone { get; init; }
+    public string? SystemAudio { get; init; }
+    public int FrameRate { get; init; } = 30;
+    public bool HighQuality { get; init; }
+    public bool HidePointer { get; init; }
+    public bool SeenEditorTip { get; init; }
 
     private static string Location => Environment.GetEnvironmentVariable("SHOWFLOW_SETTINGS") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Showflow", "settings.json");

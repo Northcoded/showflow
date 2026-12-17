@@ -9,9 +9,55 @@ namespace Showflow.App;
 /// <summary>Small helpers for building the interface in code.</summary>
 internal static class Ui
 {
-    public static readonly IBrush Dim = new SolidColorBrush(Color.Parse("#A4A7B5"));
-    public static readonly IBrush Panel = new SolidColorBrush(Color.Parse("#22242B"));
-    public static readonly IBrush Accent = new SolidColorBrush(Color.Parse("#7865EE"));
+    private static IBrush B(string c) => new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.Parse(c));
+    public static readonly IBrush Ink = B("#F3F2EF"), Dim = B("#B0AFAB"), Stage = B("#1B1B1D"), Raised = B("#363639"), Accent = B("#FF8A1F"), OnAccent = B("#231303"), Red = B("#F2453D");
+
+    /// <summary>Digits of equal width, so that a running clock does not wobble.</summary>
+    public static FontFeatureCollection Digits => [FontFeature.Parse("tnum")];
+
+    /// <summary>A line icon that takes the colour of the text around it.</summary>
+    public static Control Icon(string path, double size = 18, IBrush? color = null, bool solid = false)
+    {
+        var p = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(path), StrokeThickness = 1.9, StrokeLineCap = PenLineCap.Round, StrokeJoin = PenLineJoin.Round, Width = 24, Height = 24 };
+        if (color is not null) { p.Stroke = color; if (solid) p.Fill = color; }
+        else
+        {
+            p[!Avalonia.Controls.Shapes.Shape.StrokeProperty] = p[!TextBlock.ForegroundProperty];
+            if (solid) p[!Avalonia.Controls.Shapes.Shape.FillProperty] = p[!TextBlock.ForegroundProperty];
+        }
+        return new Viewbox { Width = size, Height = size, Child = p, VerticalAlignment = VerticalAlignment.Center };
+    }
+    public static Control IconText(string icon, string text, bool down = false)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Icon(icon, 17), new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center } } };
+        if (down) row.Children.Add(Icon(Icons.Down, 13));
+        return row;
+    }
+    public static Button IconButton(string icon, string tip, Action click, double size = 18) => IconButton(icon, tip, () => { click(); return Task.CompletedTask; }, size);
+    public static Button IconButton(string icon, string tip, Func<Task> click, double size = 18)
+    {
+        var b = Button("", click, tip); b.Content = Icon(icon, size); b.Classes.Add("quiet"); b.Classes.Add("icon");
+        Avalonia.Automation.AutomationProperties.SetName(b, tip);
+        return b;
+    }
+    public static Button With(this Button b, string icon) { b.Content = IconText(icon, (string)b.Content!); return b; }
+    public static T Quiet<T>(this T b) where T : Control { b.Classes.Add("quiet"); return b; }
+
+    public static MenuItem Item(string icon, string text, Func<Task> click, string? keys = null)
+    {
+        var m = new MenuItem { Header = text, Icon = Icon(icon, 17) };
+        if (keys is not null) m.InputGesture = Avalonia.Input.KeyGesture.Parse(keys);
+        m.Click += async (_, _) => await Guard(m, click);
+        return m;
+    }
+    public static MenuItem Item(string icon, string text, Action click, string? keys = null) => Item(icon, text, () => { click(); return Task.CompletedTask; }, keys);
+    public static Button Menu(Button b, params Control[] items)
+    {
+        var f = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        foreach (var i in items) f.Items.Add(i);
+        b.Flyout = f;
+        return b;
+    }
 
     public static Button Button(string text, Action click, string? tip = null) => Button(text, () => { click(); return Task.CompletedTask; }, tip);
     public static Button Button(string text, Func<Task> click, string? tip = null)
@@ -37,7 +83,7 @@ internal static class Ui
     public static TextBlock Text(string s, double size = 14, bool bold = false, IBrush? color = null) => new()
     {
         Text = s, FontSize = size, FontWeight = bold ? FontWeight.SemiBold : FontWeight.Normal, TextWrapping = TextWrapping.Wrap,
-        VerticalAlignment = VerticalAlignment.Center, Foreground = color ?? Brushes.White
+        VerticalAlignment = VerticalAlignment.Center, Foreground = color ?? Ink
     };
     public static Control Labeled(string label, Control c) { c.HorizontalAlignment = HorizontalAlignment.Stretch; return new StackPanel { Spacing = 3, Children = { Text(label, 12, color: Dim), c } }; }
     public static ComboBox Choice<T>(IEnumerable<T> items, T selected, Action<T>? changed = null)
@@ -78,6 +124,8 @@ internal static class Dialogs
         Title = title, SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner,
         Content = new Border { Padding = new Thickness(24), MaxWidth = 520, MinWidth = 340, Child = content }
     };
+    public static StackPanel Spaced(params Control[] items) { var c = Ui.Column(items); c.Spacing = 14; return c; }
+    public static Control Right(params Control[] buttons) { var r = Ui.Row(buttons); r.Spacing = 8; r.HorizontalAlignment = HorizontalAlignment.Right; return r; }
     private static Window? Owner(Visual at) => TopLevel.GetTopLevel(at) as Window ?? MainWindow.Instance;
 
     public static async Task Message(Visual at, string title, string text)
@@ -86,7 +134,8 @@ internal static class Dialogs
         var w = Make(title, Ui.Text(""));
         var ok = new Button { Content = "OK", IsDefault = true, IsCancel = true };
         ok.Click += (_, _) => w.Close();
-        ((Border)w.Content!).Child = Ui.Column(Ui.Text(title, 18, true), Ui.Text(text), ok);
+        ok.Primary();
+        ((Border)w.Content!).Child = Spaced(Ui.Text(title, 18, true), Ui.Text(text, color: Ui.Dim), Right(ok));
         await w.ShowDialog(owner);
     }
     public static async Task<bool> Confirm(Visual at, string title, string text, string action)
@@ -95,7 +144,7 @@ internal static class Dialogs
         var w = Make(title, Ui.Text(""));
         var yes = new Button { Content = action }; var no = new Button { Content = "Cancel", IsDefault = true, IsCancel = true };
         yes.Click += (_, _) => w.Close(true); no.Click += (_, _) => w.Close(false);
-        ((Border)w.Content!).Child = Ui.Column(Ui.Text(title, 18, true), Ui.Text(text), Ui.Row(yes, no));
+        ((Border)w.Content!).Child = Spaced(Ui.Text(title, 18, true), Ui.Text(text, color: Ui.Dim), Right(no, yes.Primary()));
         return await w.ShowDialog<bool>(owner);
     }
     /// <summary>Shows progress with a Cancel button while work runs.</summary>
@@ -106,7 +155,7 @@ internal static class Dialogs
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Width = 360 };
         var label = Ui.Text("Starting…", 12, color: Ui.Dim);
         var cancel = new Button { Content = "Cancel" };
-        var w = Make(title, Ui.Column(Ui.Text(title, 18, true), bar, label, cancel));
+        var w = Make(title, Spaced(Ui.Text(title, 18, true), bar, label, Right(cancel)));
         var finished = false;
         cancel.Click += (_, _) => { label.Text = "Cancelling…"; stop.Cancel(); };
         w.Closing += (_, e) => { if (!finished) { e.Cancel = true; stop.Cancel(); } };

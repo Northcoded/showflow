@@ -11,12 +11,18 @@ namespace Showflow.App;
 internal sealed class SpeechPanel : UserControl
 {
     private readonly StackPanel _rows = new() { Spacing = 6 };
-    private readonly TextBlock _summary = Ui.Text("", 12, color: Ui.Dim);
+    private readonly TextBlock _summary = Ui.Text("", 13, color: Ui.Dim);
+    public event Action? Changed;
+    /// <summary>What the main screen's button says.</summary>
+    public string Summary { get; private set; } = "";
     private readonly Dictionary<string, (CancellationTokenSource Stop, TextBlock Shown)> _downloads = [];
 
     public SpeechPanel()
     {
-        Content = new Border { Classes = { "panel" }, Child = Ui.Column(Ui.Row(Ui.Text("Speech models", 16, true), Ui.Button("Word list…", () => WordListDialog.ShowAsync(this), "Names and terms that should be spelled right")), _summary, _rows) };
+        var words = new Button { Content = Ui.IconText(Icons.Text, "Word list for names and terms…") }.Quiet();
+        words.Click += async (_, _) => await WordListDialog.ShowAsync(this);
+        Width = 380;
+        Content = Dialogs.Spaced(Ui.Text("Speech models", 17, true), _summary, _rows, words);
         Transcriber.CleanUp();
         Refresh();
         AttachedToVisualTree += (_, _) => Refresh(); // the editor may have downloaded one meanwhile
@@ -32,12 +38,19 @@ internal sealed class SpeechPanel : UserControl
         var here = Transcriber.Models.Where(m => m.IsHere).ToList(); var preferred = Preferred();
         _summary.Text = here.Count == 0 ? "Download one to turn speech into text. It runs on this computer; recordings are never uploaded."
             : $"Using {here.Sum(m => m.Megabytes)} MB. The selected model is used for transcribing.";
+        Announce();
         foreach (var m in Transcriber.Models) _rows.Children.Add(Row(m, m.IsHere && m == preferred));
+    }
+
+    private void Announce()
+    {
+        Summary = _downloads.Count > 0 ? $"Downloading speech model, {_downloads.Values.First().Shown.Text}" : Preferred() is { IsHere: true } m ? $"Speech model: {m.Name}" : "Get a speech model";
+        Changed?.Invoke();
     }
 
     private Control Row(SpeechModel m, bool selected)
     {
-        var row = new DockPanel { MinHeight = 34 };
+        var row = new DockPanel { MinHeight = 42 };
         Control action;
         if (_downloads.TryGetValue(m.File, out var d))
         {
@@ -45,18 +58,18 @@ internal sealed class SpeechPanel : UserControl
             action = Ui.Row(d.Shown, Ui.Button("Cancel", d.Stop.Cancel));
         }
         else if (m.IsHere)
-            action = Ui.Button("Delete", async () =>
+            action = Ui.IconButton(Icons.Trash, "Delete this model", async () =>
             {
                 if (!await Dialogs.Confirm(this, "Delete this model?", $"“{m.Name}” frees {m.Megabytes} MB. You can download it again at any time.", "Delete")) return;
                 Transcriber.Delete(m); Refresh();
             });
-        else action = Ui.Button("Download", () => { _ = DownloadAsync(m); });
+        else action = Ui.Button("Download", () => { _ = DownloadAsync(m); }).With(Icons.Download);
         action.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(action, Dock.Right);
         row.Children.Add(action);
-        var name = new StackPanel { Children = { Ui.Text(m.Name, 13, true), Ui.Text($"{m.Megabytes} MB · {m.About}", 11, color: Ui.Dim) } };
+        var name = new StackPanel { Children = { Ui.Text(m.Name, 14, true), Ui.Text($"{m.About}. {m.Megabytes} MB", 12, color: Ui.Dim) } };
         var pick = new RadioButton { Content = name, IsChecked = selected, IsEnabled = m.IsHere, GroupName = "speech-model", Padding = new Thickness(6, 0, 0, 0) };
-        pick.IsCheckedChanged += (_, _) => { if (pick.IsChecked == true && AppSettings.Current.SpeechModel != m.File) AppSettings.Change(s => s with { SpeechModel = m.File }); };
+        pick.IsCheckedChanged += (_, _) => { if (pick.IsChecked == true && AppSettings.Current.SpeechModel != m.File) AppSettings.Change(s => s with { SpeechModel = m.File }); Announce(); };
         row.Children.Add(pick);
         return row;
     }
@@ -68,7 +81,7 @@ internal sealed class SpeechPanel : UserControl
         var shown = Ui.Text("0%", 12);
         _downloads[m.File] = (stop, shown);
         Refresh();
-        var progress = new Progress<double>(v => shown.Text = $"{(int)(v * 100)}%");
+        var progress = new Progress<double>(v => { var text = $"{(int)(v * 100)}%"; if (shown.Text != text) { shown.Text = text; Announce(); } });
         string? problem = null;
         try { await Task.Run(() => Transcriber.DownloadAsync(m, progress, stop.Token)); }
         catch (OperationCanceledException) { }
@@ -90,7 +103,7 @@ internal static class WordListDialog
         cancel.Click += (_, _) => w.Close();
         w.Content = new Border { Padding = new Thickness(24), Child = Ui.Column(Ui.Text("Word list", 18, true),
             new Border { MaxWidth = 400, Child = Ui.Text("One name or term per line, for product and client names. To fix something that is always misheard, write what is heard, an equals sign, and what it should be. Used the next time you transcribe.", 13, color: Ui.Dim) },
-            box, Ui.Row(save, cancel)) };
+            box, Dialogs.Right(cancel, save)) };
         w.Opened += (_, _) => { w.Activate(); box.Focus(); box.CaretIndex = box.Text?.Length ?? 0; };
         await w.ShowDialog(TopLevel.GetTopLevel(at) as Window ?? MainWindow.Instance!);
     }

@@ -90,7 +90,7 @@ internal sealed class VideoView : Control
 
     public override void Render(DrawingContext c)
     {
-        c.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
+        c.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size)); // so that the area around the picture still takes clicks
         var r = Picture();
         if (_bitmap is not null) c.DrawImage(_bitmap, new Rect(_bitmap.Size), r);
         if (Playing) return;
@@ -99,7 +99,7 @@ internal sealed class VideoView : Control
         if (e is ZoomEvent z)
         {
             var a = Area(z); var box = new Rect(ToScreen(a.X, a.Y), ToScreen(a.Right, a.Bottom));
-            c.DrawRectangle(new SolidColorBrush(Color.FromArgb(30, 120, 101, 238)), new Pen(Ui.Accent, 2), box);
+            c.DrawRectangle(new SolidColorBrush(Color.FromArgb(36, 255, 138, 31)), new Pen(Ui.Accent, 2), box);
         }
         else if (e is AnnotationEvent { Shape: not AnnotationShape.Arrow } n && n.IsActiveAt(ShownTime))
             c.DrawRectangle(null, new Pen(Brushes.White, 1, DashStyle.Dash), new Rect(ToScreen(n.X, n.Y), ToScreen(n.X + n.Width, n.Y + n.Height)));

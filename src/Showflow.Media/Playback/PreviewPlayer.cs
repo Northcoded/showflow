@@ -62,8 +62,13 @@ public sealed class PreviewPlayer : IAsyncDisposable
         ShowCurrent();
     }
 
+    private ScrubCache? _scrub;
+    /// <summary>Small pictures of the whole recording, shown at once while dragging until the exact frame arrives.</summary>
+    public void UseScrubCache(ScrubCache cache) => _scrub = cache;
+
     public void ShowCurrent()
     {
+        if (_scrub?.Nearest(Position) is { } quick) FrameReady?.Invoke(quick with { Time = Position });
         lock (_seekLock)
         {
             _wanted = Position;
@@ -125,100 +130,163 @@ public sealed class PreviewPlayer : IAsyncDisposable
         await _playTask;
     }
 
-    private async Task RunAsync(RecordingProject p, CancellationToken ct)
+    /// <summary>One kept stretch of the recording, with its place in what is being played (in seconds, at the chosen rate).</summary>
+    private sealed record Section(TimeSpan From, TimeSpan To, double ClipSpeed, double At, double Length);
+
+    private List<Section> Plan(RecordingProject p)
     {
-        foreach (var clip in Timeline.Kept(p).ToList())
+        var list = new List<Section>(); double at = 0;
+        foreach (var clip in Timeline.Kept(p))
         {
             if (clip.End <= Position + FrameLength) continue;
-            await PlaySectionAsync(p, Position > clip.Start ? Position : clip.Start, clip.End, clip.Speed, Rate, ct);
+            var from = Position > clip.Start ? Position : clip.Start;
+            var length = (clip.End - from).TotalSeconds / clip.Speed / Rate;
+            list.Add(new(from, clip.End, clip.Speed, at, length));
+            at += length;
         }
+        return list;
     }
 
-    private async Task PlaySectionAsync(RecordingProject p, TimeSpan from, TimeSpan to, double clipSpeed, double rate, CancellationToken outer)
+    /// <summary>
+    /// Pictures and sound each come from a queue that runs straight across cuts: the next stretch is already being
+    /// decoded while the current one plays, and one sound device stays open throughout. So a cut is not heard or seen.
+    /// </summary>
+    private async Task RunAsync(RecordingProject p, CancellationToken outer)
     {
-        var speed = clipSpeed * rate;
+        var plan = Plan(p);
+        if (plan.Count == 0) return;
         using var local = CancellationTokenSource.CreateLinkedTokenSource(outer);
         var ct = local.Token;
-        var outFps = Math.Min(_fps, 30);
-        var length = (to - from) / speed;
-        using var video = Start(["-loglevel", "error", "-ss", N(from), "-i", _file, "-map", "0:v:0", "-an",
-            "-vf", $"setpts=PTS/{N(speed)},fps={N(outFps)}:start_time=0,tpad=stop=-1:stop_mode=clone,scale={_width}:{_height}:flags=bilinear",
-            "-t", N(length), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], output: true);
-        _ = video.StandardError.ReadToEndAsync(CancellationToken.None);
-        // New takes play at natural speed whatever the picture does, so they are added after the clip's own speed.
-        var start = Timeline.ToOutput(p, from); var end = start + (to - from) / clipSpeed;
-        var takes = AudioFilters.Takes(p, _file).Where(t => t.At < end && t.At + t.Take.TakeLength > start).ToList();
-        var mix = AudioFilters.Mix(p, 0, "mix", from);
-        string Graph()
-        {
-            var g = $"{mix ?? "anullsrc=r=48000:cl=stereo[mix]"};[mix]{AudioFilters.Tempo(clipSpeed)}[clip]";
-            if (takes.Count > 0) g += ";" + AudioFilters.Overlay(takes, "clip", 1, start, "all");
-            return $"{g};[{(takes.Count > 0 ? "all" : "clip")}]{AudioFilters.Tempo(rate)}[out]";
-        }
-        using var sound = mix is not null || takes.Count > 0
-            ? Start(["-loglevel", "error", "-ss", N(from), "-i", _file, .. takes.SelectMany(t => new[] { "-i", AudioFilters.TakePath(_file, t.Take) }),
-                "-filter_complex", Graph(), "-map", "[out]", "-t", N(length), "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"], output: true)
-            : null;
-        if (sound is not null) _ = sound.StandardError.ReadToEndAsync(CancellationToken.None);
-        await using var k1 = ct.Register(() => { Kill(video); if (sound is not null) Kill(sound); });
-
-        var frames = Channel.CreateBounded<PreviewFrame>(12);
-        var reader = Task.Run(async () =>
-        {
-            try
-            {
-                for (var i = 0; ; i++)
-                {
-                    var raw = new byte[_width * _height * 4];
-                    if (!await ReadFrameAsync(video.StandardOutput.BaseStream, raw, ct)) break;
-                    await frames.Writer.WriteAsync(new(raw, _width, _height, from + TimeSpan.FromSeconds(i * speed / outFps)), ct);
-                }
-            }
-            catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException) { }
-            finally { frames.Writer.TryComplete(); }
-        }, CancellationToken.None);
-
+        var frames = Channel.CreateBounded<(double At, PreviewFrame Frame)>(14);
+        var pictures = Task.Run(() => DecodePicturesAsync(plan, frames.Writer, ct), CancellationToken.None);
+        var silent = AudioFilters.Mix(p, 0, "mix") is null && AudioFilters.Takes(p, _file).Count == 0;
+        var blocks = Channel.CreateBounded<byte[]>(8);
+        var sounds = silent ? Task.CompletedTask : Task.Run(() => DecodeSoundAsync(p, plan, blocks.Writer, ct), CancellationToken.None);
+        if (silent) blocks.Writer.Complete();
         AudioOutput? output = null;
         try
         {
             if (!await frames.Reader.WaitToReadAsync(ct)) return;
-            if (sound is not null) { output = AudioOutput.TryOpen(); HasSound = output is not null; }
-            var block = new byte[AudioOutput.BlockFrames * AudioOutput.FrameBytes];
-            var soundEnded = output is null;
-            Task<int>? pending = null;
-            var clock = new Stopwatch();
-            double soundBase = 0; // clock offset once sound has run out before the picture
-            PreviewFrame? next = null;
+            if (!silent) { output = AudioOutput.TryOpen(); HasSound = output is not null; }
+            if (output is not null) await blocks.Reader.WaitToReadAsync(ct);
+            var clock = new Stopwatch(); double soundBase = 0;
+            (double At, PreviewFrame Frame)? next = null;
+            var total = plan[^1].At + plan[^1].Length;
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
-                while (!soundEnded && output!.CanQueue)
-                {
-                    pending ??= sound!.StandardOutput.BaseStream.ReadAtLeastAsync(block, block.Length, false, ct).AsTask();
-                    if (!pending.IsCompleted && output.QueuedBlocks > 1) break;
-                    var got = await pending; pending = null;
-                    if (got > 0) output.Queue(block.AsSpan(0, got & ~3));
-                    if (got < block.Length) soundEnded = true;
-                }
+                while (output is not null && output.CanQueue && blocks.Reader.TryRead(out var block)) output.Queue(block);
+                if (output is null) while (blocks.Reader.TryRead(out _)) { }
                 double now;
-                if (output is not null && (!soundEnded || output.QueuedBlocks > 0)) { output.Play(); now = soundBase = output.PlayedSeconds; }
+                if (output is not null && (output.QueuedBlocks > 0 || !blocks.Reader.Completion.IsCompleted)) { output.Play(); now = soundBase = output.PlayedSeconds; }
                 else { if (!clock.IsRunning) clock.Start(); now = soundBase + clock.Elapsed.TotalSeconds; }
-                var time = from + TimeSpan.FromSeconds(now * speed);
 
                 PreviewFrame? show = null;
                 while (true)
                 {
-                    if (next is null && !frames.Reader.TryRead(out next)) break;
-                    if (next.Time > time) break;
-                    show = next; next = null;
+                    if (next is null) { if (!frames.Reader.TryRead(out var f)) break; next = f; }
+                    if (next.Value.At > now) break;
+                    show = next.Value.Frame; next = null;
                 }
                 if (show is not null) { Position = show.Time; FrameReady?.Invoke(show); }
-                if (time >= to || next is null && frames.Reader.Completion.IsCompleted) break;
-                await Task.Delay(5, ct);
+                if (now >= total || next is null && frames.Reader.Completion.IsCompleted) break;
+                await Task.Delay(4, ct);
             }
-            Position = to;
+            Position = plan[^1].To;
         }
-        finally { local.Cancel(); output?.Dispose(); await reader; }
+        finally { local.Cancel(); output?.Dispose(); await pictures; await sounds; }
+    }
+
+    private Process StartPictures(Section s)
+    {
+        var p = Start(["-loglevel", "error", "-ss", N(s.From), "-i", _file, "-map", "0:v:0", "-an",
+            "-vf", $"setpts=PTS/{N(s.ClipSpeed * Rate)},fps={N(_fps)}:start_time=0,tpad=stop=-1:stop_mode=clone,scale={_width}:{_height}:flags=bilinear",
+            "-t", N(s.Length), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], output: true);
+        _ = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        return p;
+    }
+
+    private async Task DecodePicturesAsync(List<Section> plan, ChannelWriter<(double, PreviewFrame)> output, CancellationToken ct)
+    {
+        Process? current = null, following = null;
+        try
+        {
+            for (var n = 0; n < plan.Count; n++)
+            {
+                var s = plan[n];
+                current = following ?? StartPictures(s); following = null;
+                // Started early: it decodes its first frames and then waits, at no further cost.
+                if (n + 1 < plan.Count) following = StartPictures(plan[n + 1]);
+                using (current)
+                await using (ct.Register(p => Kill((Process)p!), current))
+                    for (var i = 0; ; i++)
+                    {
+                        var raw = new byte[_width * _height * 4];
+                        if (!await ReadFrameAsync(current.StandardOutput.BaseStream, raw, ct)) break;
+                        await output.WriteAsync((s.At + i / _fps, new(raw, _width, _height, s.From + TimeSpan.FromSeconds(i * s.ClipSpeed * Rate / _fps))), ct);
+                    }
+                current = null;
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException or InvalidOperationException) { }
+        finally { if (following is not null) { Kill(following); following.Dispose(); } output.TryComplete(); }
+    }
+
+    private Process StartSound(RecordingProject p, Section s)
+    {
+        // New takes play at natural speed whatever the picture does, so they are added after the clip's own speed.
+        var start = Timeline.ToOutput(p, s.From); var end = start + (s.To - s.From) / s.ClipSpeed;
+        var takes = AudioFilters.Takes(p, _file).Where(t => t.At < end && t.At + t.Take.TakeLength > start).ToList();
+        var graph = $"{AudioFilters.Mix(p, 0, "mix", s.From) ?? "anullsrc=r=48000:cl=stereo[mix]"};[mix]{AudioFilters.Tempo(s.ClipSpeed)}[clip]";
+        if (takes.Count > 0) graph += ";" + AudioFilters.Overlay(takes, "clip", 1, start, "all");
+        graph = $"{graph};[{(takes.Count > 0 ? "all" : "clip")}]{AudioFilters.Tempo(Rate)}[out]";
+        var sound = Start(["-loglevel", "error", "-ss", N(s.From), "-i", _file, .. takes.SelectMany(t => new[] { "-i", AudioFilters.TakePath(_file, t.Take) }),
+            "-filter_complex", graph, "-map", "[out]", "-t", N(s.Length), "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"], output: true);
+        _ = sound.StandardError.ReadToEndAsync(CancellationToken.None);
+        return sound;
+    }
+
+    private async Task DecodeSoundAsync(RecordingProject p, List<Section> plan, ChannelWriter<byte[]> output, CancellationToken ct)
+    {
+        Process? current = null, following = null;
+        var block = new byte[AudioOutput.BlockFrames * AudioOutput.FrameBytes]; var filled = 0;
+        async Task Add(ReadOnlyMemory<byte> data)
+        {
+            while (data.Length > 0)
+            {
+                var n = Math.Min(data.Length, block.Length - filled);
+                data[..n].CopyTo(block.AsMemory(filled)); filled += n; data = data[n..];
+                if (filled == block.Length) { await output.WriteAsync(block, ct); block = new byte[block.Length]; filled = 0; }
+            }
+        }
+        try
+        {
+            var buffer = new byte[block.Length]; long written = 0;
+            for (var n = 0; n < plan.Count; n++)
+            {
+                var s = plan[n];
+                current = following ?? StartSound(p, s); following = null;
+                if (n + 1 < plan.Count) following = StartSound(p, plan[n + 1]);
+                // Exactly as much sound as picture, padded or trimmed, so that nothing drifts over many cuts.
+                var until = (long)Math.Round((s.At + s.Length) * AudioOutput.Rate) * AudioOutput.FrameBytes;
+                using (current)
+                await using (ct.Register(x => Kill((Process)x!), current))
+                {
+                    while (written < until)
+                    {
+                        var want = (int)Math.Min(buffer.Length, until - written);
+                        var got = await current.StandardOutput.BaseStream.ReadAtLeastAsync(buffer.AsMemory(0, want), want, false, ct);
+                        if (got < want) buffer.AsSpan(got, want - got).Clear();
+                        await Add(buffer.AsMemory(0, want)); written += want;
+                    }
+                    Kill(current);
+                }
+                current = null;
+            }
+            if (filled > 0) await output.WriteAsync(block.AsMemory(0, filled & ~3).ToArray(), ct);
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException or ObjectDisposedException or InvalidOperationException) { }
+        finally { if (following is not null) { Kill(following); following.Dispose(); } output.TryComplete(); }
     }
 
     public async ValueTask DisposeAsync()

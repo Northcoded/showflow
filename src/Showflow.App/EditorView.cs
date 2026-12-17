@@ -16,8 +16,13 @@ namespace Showflow.App;
 
 internal sealed class EditorView : UserControl
 {
-    private static readonly string[] Tools = ["Box", "Circle", "Arrow", "Text", "Step", "Spotlight", "Blur", "Pixelate", "Mask", "Zoom"];
-    private static readonly string[] Colors = ["#F03E3E", "#F59F00", "#37B24D", "#1C7ED6", "#7048E8", "#FFFFFF", "#111111"];
+    /// <summary>The rail on the left. Variations (circle, blur) are chosen afterwards, so that drawing always takes one click.</summary>
+    private static readonly (string Tool, string Label, string Icon, string Tip)[] Rail =
+    [
+        ("Box", "Box", Icons.Box, "Draw a box or circle (1)"), ("Arrow", "Arrow", Icons.Arrow, "Point at something (2)"), ("Text", "Text", Icons.Text, "Add a label (3)"),
+        ("Step", "Step", Icons.Step, "Number the steps (4)"), ("Spotlight", "Spotlight", Icons.Spotlight, "Darken everything else (5)"), ("Mask", "Hide", Icons.Hide, "Cover or blur something private (6)"), ("Zoom", "Zoom", Icons.Zoom, "Zoom in on a part (7)")
+    ];
+    private static readonly string[] Colors = ["#F03E3E", "#FF8A1F", "#37B24D", "#1C7ED6", "#7048E8", "#FFFFFF", "#111111"];
     private readonly MainWindow _main;
     private readonly EditHistory _edit;
     private readonly string _file;
@@ -26,12 +31,12 @@ internal sealed class EditorView : UserControl
     private readonly VideoView _video;
     private readonly TimelineView _timeline;
     private readonly Dictionary<string, Button> _toolButtons = [];
-    private readonly StackPanel _inspector = new() { Spacing = 10 };
+    private readonly StackPanel _inspector = new() { Spacing = 12, Margin = new Thickness(2, 0, 12, 0) };
     private readonly ScrollViewer _inspectorScroll;
     private readonly TranscriptView _transcript;
     private readonly ContentControl _side = new();
     private readonly Button _details, _words;
-    private readonly TextBlock _time = Ui.Text("", 13), _status = Ui.Text("", 12, color: Ui.Dim);
+    private readonly TextBlock _time = Ui.Text("", 14, true), _length = Ui.Text("", 13, color: Ui.Dim), _saved = Ui.Text("", 13, color: Ui.Dim), _tip = Ui.Text("", 14, color: Ui.Dim);
     private readonly Button _play, _undo, _redo;
     private readonly DispatcherTimer _autosave;
     private readonly CancellationTokenSource _closed = new();
@@ -51,16 +56,17 @@ internal sealed class EditorView : UserControl
         _player = new PreviewPlayer(p, _file);
         _video = new VideoView(_edit, _cursor);
         _timeline = new TimelineView(_edit);
-        _play = Ui.Button("Play", TogglePlay, "Space"); _play.MinWidth = 70;
-        _undo = Ui.Button("Undo", _edit.Undo, "Ctrl+Z"); _redo = Ui.Button("Redo", _edit.Redo, "Ctrl+Y");
+        _play = new Button { Classes = { "play" } }; ToolTip.SetTip(_play, "Play or pause (Space)"); _play.Click += (_, _) => _ = TogglePlay(); ShowPlaying(false);
+        _undo = Ui.IconButton(Icons.Undo, "Undo (Ctrl+Z)", _edit.Undo); _redo = Ui.IconButton(Icons.Redo, "Redo (Ctrl+Y)", _edit.Redo);
         _inspectorScroll = new ScrollViewer { Content = _inspector };
         _transcript = new TranscriptView(_edit);
         _details = Ui.Button("Details", () => ShowSide(false)); _words = Ui.Button("Transcript", () => ShowSide(true), "Read, correct and cut the video by its words");
+        _details.Classes.Add("tab"); _words.Classes.Add("tab");
         _transcript.Go += t => _ = SeekAsync(t);
         _transcript.TranscribeRequested += () => _ = Ui.Guard(_transcript, TranscribeAsync);
         _transcript.RetakeRequested += id => _ = Ui.Guard(_transcript, () => RetakeAsync(id));
         Content = Build(p);
-        ShowSide(false);
+        ShowSide(Captions.Of(p).Any());
 
         _player.FrameReady += f =>
         {
@@ -69,10 +75,10 @@ internal sealed class EditorView : UserControl
         };
         _player.StateChanged += () => Dispatcher.UIThread.Post(() =>
         {
-            _video.Playing = _player.IsPlaying; _play.Content = _player.IsPlaying ? "Pause" : "Play";
-            if (!_player.IsPlaying) { UpdateTime(); _video.Compose(); if (!_player.HasSound) _status.Text = "No sound device was found, so playback is silent."; }
+            _video.Playing = _player.IsPlaying; ShowPlaying(_player.IsPlaying);
+            if (!_player.IsPlaying) { UpdateTime(); _video.Compose(); if (!_player.HasSound && !_toldSilent) { _toldSilent = true; Toast("No sound device was found, so playback is silent."); } }
         });
-        _player.Failed += m => Dispatcher.UIThread.Post(() => _status.Text = "Playback problem: " + m);
+        _player.Failed += m => Dispatcher.UIThread.Post(() => Toast("Playback problem: " + m));
         _video.SelectionRequested += id => Select(id, null);
         _video.Drawn += OnDrawn;
         _timeline.SelectionRequested += Select;
@@ -84,53 +90,152 @@ internal sealed class EditorView : UserControl
         RefreshButtons(); ShowInspector();
         _player.ShowCurrent();
         _ = AnalyseAsync();
+        _ = PrepareScrubbingAsync();
+        ShowTip();
     }
+
+    private bool _toldSilent;
+    private void Toast(string text, string? action = null, Action? act = null) => _main.Toast(text, action, act);
+    private void ToastUndo(string text) => Toast(text, "Undo", _edit.Undo);
+    private void ShowPlaying(bool playing) => _play.Content = Ui.Icon(playing ? Icons.Pause : Icons.Play, 20, Ui.OnAccent, solid: true);
+    private async Task PrepareScrubbingAsync()
+    {
+        try { _player.UseScrubCache(await ScrubCache.OpenAsync(_file, _closed.Token)); }
+        catch (Exception e) when (e is MediaException or IOException or OperationCanceledException or UnauthorizedAccessException) { } // scrubbing still works, only slower
+    }
+    /// <summary>One line under the picture that says what to do with the tool in hand.</summary>
+    private void ShowTip() => _tip.Text = _video.Tool switch
+    {
+        "Zoom" => "Drag around the part to zoom in on.",
+        "Arrow" => "Drag from where the arrow starts to what it points at.",
+        "Step" => "Click where the number should go.",
+        "Text" => "Click where the label should go, or drag to choose its size.",
+        "Mask" or "Blur" or "Pixelate" => "Drag over what nobody should see.",
+        { } => "Drag on the picture to draw it.",
+        _ => AppSettings.Current.SeenEditorTip ? "" : "Pick a tool on the left to point something out, or press Polish to tidy the whole video."
+    };
 
     private Control Build(RecordingProject p)
     {
-        var title = Ui.Field(p.Title, s => { if (string.IsNullOrWhiteSpace(s)) return false; _edit.Apply(_edit.Current with { Title = s.Trim() }); return true; });
-        title.MinWidth = 260;
-        var top = new DockPanel { Margin = new Thickness(12, 10) };
-        var right = Ui.Row(Ui.Button("Save picture…", ScreenshotAsync, "Saves the current frame with its markup"), Ui.Button("Make guide…", GuideAsync, "One step with a screenshot for every marker"),
-            Ui.Button("Save .showflow…", PackageAsync, "One file with the recording and all edits"), Ui.Button("Export video…", ExportAsync).Primary());
-        DockPanel.SetDock(right, Dock.Right);
-        top.Children.Add(right); top.Children.Add(Ui.Row(Ui.Button("‹ Recordings", _main.GoHomeAsync), title, _undo, _redo, _status));
+        var title = Ui.Field(p.Title, t => { if (string.IsNullOrWhiteSpace(t)) return false; _edit.Apply(_edit.Current with { Title = t.Trim() }); return true; });
+        title.Classes.Add("title"); ToolTip.SetTip(title, "Rename");
+        _time.FontFeatures = Ui.Digits; _length.FontFeatures = Ui.Digits; _time.TextWrapping = _length.TextWrapping = TextWrapping.NoWrap;
 
-        var tools = new WrapPanel { Margin = new Thickness(12, 0, 12, 8) };
-        foreach (var t in Tools) { var b = Ui.Button(t, () => ChooseTool(_video.Tool == t ? null : t), "Choose this, then drag on the picture"); b.Margin = new Thickness(0, 0, 6, 0); _toolButtons[t] = b; tools.Children.Add(b); }
+        // Top: where you are on the left, what comes next on the right.
+        var polish = Ui.Button("Polish", PolishAsync, "Tidies the whole video in one go: pauses, captions, zooms and sound").With(Icons.Polish);
+        var export = Ui.Menu(new Button { Content = Ui.IconText(Icons.Share, "Export", down: true) }.Primary(), Ui.Item(Icons.Video, "Video…", ExportAsync), Ui.Item(Icons.Guide, "Step-by-step guide…", GuideAsync),
+            Ui.Item(Icons.Picture, "This picture…", ScreenshotAsync), new Separator(), Ui.Item(Icons.Package, "Project file, to move or keep…", PackageAsync));
+        ((MenuFlyout)export.Flyout!).Placement = PlacementMode.BottomEdgeAlignedRight;
+        var top = new DockPanel { Margin = new Thickness(10, 10, 14, 10) };
+        var right = Ui.Row(_undo, _redo, polish, export); right.Spacing = 8; DockPanel.SetDock(right, Dock.Right);
+        var left = Ui.Row(Ui.IconButton(Icons.Back, "Back to your recordings", _main.GoHomeAsync, 20), title, _saved);
+        top.Children.Add(right); top.Children.Add(left);
 
+        // Left: the tools. Middle: the picture. Right: the words, or whatever is selected.
+        var rail = new StackPanel { Spacing = 2 };
+        var railBox = new Viewbox { Child = rail, StretchDirection = StretchDirection.DownOnly, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0) }; // shrinks in a small window
+        foreach (var t in Rail) rail.Children.Add(RailButton(t.Tool, t.Label, t.Icon, t.Tip));
+        var stage = new Border { Background = Ui.Stage, CornerRadius = new CornerRadius(12), ClipToBounds = true, Child = _video, Padding = new Thickness(10) };
+        _tip.HorizontalAlignment = HorizontalAlignment.Center; _tip.MinHeight = 18;
+        var side = new Border { Classes = { "panel" }, Width = 312, Margin = new Thickness(12, 0, 14, 0), Padding = new Thickness(12), Child = SidePanel() };
+
+        _time.HorizontalAlignment = HorizontalAlignment.Left; _length.HorizontalAlignment = HorizontalAlignment.Left;
+        var clock = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Children = { _time, _length } };
+        var middleButtons = Ui.Row(Ui.IconButton(Icons.StepBack, "One frame back (Left arrow)", () => _player.StepAsync(-1), 20), _play, Ui.IconButton(Icons.StepForward, "One frame forward (Right arrow)", () => _player.StepAsync(1), 20));
+        middleButtons.Spacing = 10; middleButtons.HorizontalAlignment = HorizontalAlignment.Center;
         var rate = Ui.Choice(new[] { "0.5×", "1×", "1.5×", "2×" }, "1×", v => _ = _player.SetRateAsync(double.Parse(v.TrimEnd('×'), System.Globalization.CultureInfo.InvariantCulture)));
-        var transport = new WrapPanel { Margin = new Thickness(12, 8) };
-        foreach (var c in new Control[]
-                 {
-                     _play, Ui.Button("‹ Frame", () => _player.StepAsync(-1), "Left arrow"), Ui.Button("Frame ›", () => _player.StepAsync(1), "Right arrow"), rate, _time,
-                     Ui.Button("Add marker", AddMarker, "M"), Ui.Button("Split", Split, "S"), Ui.Button("Trim start", () => _edit.Apply(Timeline.TrimStart(_edit.Current, _player.Position)), "Cuts everything before the playhead (I)"),
-                     Ui.Button("Trim end", () => _edit.Apply(Timeline.TrimEnd(_edit.Current, _player.Position)), "Cuts everything after the playhead (O)"),
-                     Ui.Button("Cut silences", CutSilences, "Cuts long pauses in the microphone track; undo brings them back"), Ui.Button("Suggest zooms", SuggestZooms, "Adds zooms around recorded mouse clicks"), Ui.Button("Transcribe…", TranscribeAsync, "Turns speech into captions on this computer"),
-                     Ui.Button("−", () => _timeline.Zoom(1 / 1.5), "Shows more of the timeline"), Ui.Button("+", () => _timeline.Zoom(1.5), "Ctrl + mouse wheel")
-                 }) { c.Margin = new Thickness(0, 0, 6, 4); transport.Children.Add(c); }
+        rate.HorizontalAlignment = HorizontalAlignment.Right; ToolTip.SetTip(rate, "Playback speed here. The finished video is not affected.");
+        var transport = new Panel { Margin = new Thickness(4, 8, 4, 4), Children = { clock, middleButtons, rate } };
 
-        var side = new Border { Classes = { "panel" }, Width = 300, Margin = new Thickness(0, 0, 12, 0), Padding = new Thickness(16), Child = SidePanel() };
-        var middle = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 12, Margin = new Thickness(12, 0, 0, 0) };
-        Grid.SetColumn(side, 1); middle.Children.Add(_video); middle.Children.Add(side);
-        var grid = new Grid { RowDefinitions = new("Auto,Auto,3*,Auto,Auto,1.3*") };
-        var splitter = new GridSplitter { Height = 5, Background = Ui.Panel, ResizeDirection = GridResizeDirection.Rows };
-        Control[] rows = [top, tools, middle, transport, splitter, new ScrollViewer { Content = _timeline }];
+        var centre = new DockPanel();
+        DockPanel.SetDock(transport, Dock.Bottom); DockPanel.SetDock(_tip, Dock.Bottom); _tip.Margin = new Thickness(0, 8, 0, 0);
+        centre.Children.Add(transport); centre.Children.Add(_tip); centre.Children.Add(stage);
+        var middle = new Grid { ColumnDefinitions = new("Auto,*,Auto") };
+        Grid.SetColumn(centre, 1); Grid.SetColumn(side, 2);
+        middle.Children.Add(railBox); middle.Children.Add(centre); middle.Children.Add(side);
+
+        // Below: the timeline and the few things done on it all the time.
+        var cut = Ui.Menu(new Button { Content = Ui.IconText(Icons.Cut, "Cut", down: true) }.Quiet(),
+            Ui.Item(Icons.Cut, "Everything before here", () => _edit.Apply(Timeline.TrimStart(_edit.Current, _player.Position)), "I"),
+            Ui.Item(Icons.Cut, "Everything after here", () => _edit.Apply(Timeline.TrimEnd(_edit.Current, _player.Position)), "O"),
+            Ui.Item(Icons.Speech, "Long pauses", CutSilences), new Separator(), Ui.Item(Icons.Split, "Split here", Split, "S"));
+        var add = Ui.Menu(new Button { Content = Ui.IconText(Icons.Plus, "Add", down: true) }.Quiet(), Ui.Item(Icons.Captions, "Transcript and captions…", TranscribeAsync), Ui.Item(Icons.Zoom, "Zooms on my mouse clicks", SuggestZooms));
+        var bar = new DockPanel { Margin = new Thickness(10, 6, 14, 4) };
+        var scale = Ui.Row(Ui.IconButton(Icons.Minus, "Show more of the timeline", () => _timeline.Zoom(1 / 1.6), 16), Ui.IconButton(Icons.Plus, "Show the timeline in more detail (Ctrl + wheel)", () => _timeline.Zoom(1.6), 16));
+        DockPanel.SetDock(scale, Dock.Right);
+        bar.Children.Add(scale); bar.Children.Add(Ui.Row(cut, Ui.Button("Marker", AddMarker, "Marks this moment as a chapter and a step in the guide (M)").With(Icons.Marker).Quiet(), add));
+
+        var grid = new Grid { RowDefinitions = new("Auto,2.5*,Auto,Auto,1.15*") };
+        var splitter = new GridSplitter { Height = 8, Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Rows };
+        grid.RowDefinitions[1].MinHeight = 240; grid.RowDefinitions[4].MinHeight = 110;
+        Control[] rows = [top, middle, splitter, bar, new ScrollViewer { Content = _timeline }];
         for (var i = 0; i < rows.Length; i++) { Grid.SetRow(rows[i], i); grid.Children.Add(rows[i]); }
         return grid;
     }
 
+    private Button RailButton(string tool, string label, string icon, string tip)
+    {
+        var b = new Button { Classes = { "tool", "quiet" }, Content = new StackPanel { Spacing = 4, Children =
+        {
+            new Panel { HorizontalAlignment = HorizontalAlignment.Center, Children = { Ui.Icon(icon, 21) } }, new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center }
+        } } };
+        b.Click += (_, _) => ChooseTool(_video.Tool == tool ? null : tool);
+        ToolTip.SetTip(b, tip); ToolTip.SetPlacement(b, PlacementMode.Right);
+        _toolButtons[tool] = b;
+        return b;
+    }
+
     private Control SidePanel()
     {
-        var tabs = Ui.Row(_details, _words); tabs.Margin = new Thickness(0, 0, 0, 12);
+        var tabs = Ui.Row(_words, _details); tabs.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(tabs, Dock.Top);
         return new DockPanel { Children = { tabs, _side } };
     }
     private void ShowSide(bool transcript)
     {
         _side.Content = transcript ? _transcript : _inspectorScroll;
-        foreach (var (b, on) in new[] { (_details, !transcript), (_words, transcript) }) { b.Opacity = on ? 1 : 0.55; b.FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal; }
+        foreach (var (b, on) in new[] { (_details, !transcript), (_words, transcript) }) if (on) b.Classes.Add("on"); else b.Classes.Remove("on");
         if (transcript) _transcript.Refresh();
+    }
+
+    /// <summary>The whole tidy-up in one step, each part optional, all of it undone by a single undo.</summary>
+    private async Task PolishAsync()
+    {
+        await _player.PauseAsync();
+        var p = _edit.Current; var voice = p.AudioTracks.FirstOrDefault(t => t.Kind == AudioKind.Microphone) ?? p.AudioTracks.FirstOrDefault();
+        var clicks = p.Events.OfType<ClickEvent>().Any(); var model = SpeechPanel.Preferred(); var captioned = Captions.Of(p).Any();
+        CheckBox Offer(string text, string about, bool possible, bool on) => new()
+        {
+            IsChecked = possible && on, IsEnabled = possible, Content = new StackPanel { Margin = new Thickness(4, 0, 0, 0), Children = { Ui.Text(text, 14, true), Ui.Text(about, 13, color: Ui.Dim) } }
+        };
+        var pauses = Offer("Cut long pauses", voice is null ? "This recording has no sound." : "Takes out silences longer than a second.", voice is not null, true);
+        var sound = Offer("Improve the sound", voice is null ? "This recording has no sound." : "Less background noise, steadier loudness.", voice is not null, true);
+        var zooms = Offer("Zoom in on clicks", clicks ? "Follows what you clicked on." : "No clicks were noted in this recording.", clicks, true);
+        var words = Offer("Write a transcript", voice is null ? "This recording has no sound." : captioned ? "Already done. Tick to do it again." : model.IsHere ? "For captions, guides and cutting by words." : $"Downloads a {model.Megabytes} MB speech model first, once.", voice is not null, !captioned);
+        if (!await Choose("Polish this video", "Polish", pauses, sound, zooms, words, Ui.Text("Your original recording is never changed, and one undo brings everything back.", 13, color: Ui.Dim))) return;
+        List<CaptionEvent>? found = null;
+        if (words.IsChecked == true)
+        {
+            if (!model.IsHere) await Dialogs.Progress(this, "Getting the speech model", (progress, ct) => Transcriber.DownloadAsync(model, progress, ct));
+            await Dialogs.Progress(this, "Writing the transcript", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, voice!.StreamIndex, model, AppSettings.Current.Language, new WordList(AppSettings.Current.Words, p.Client), progress, ct));
+        }
+        var q = _edit.Current; var done = new List<string>();
+        if (found is { Count: > 0 }) { q = q with { Events = [.. q.Events.Where(e => e is not CaptionEvent), .. KeepRetakenWords(q, found)] }; done.Add("wrote the transcript"); }
+        if (pauses.IsChecked == true && voice is not null)
+        {
+            if (!_waves.TryGetValue(voice.StreamIndex, out var peaks)) peaks = _waves[voice.StreamIndex] = await MediaAnalysis.WaveformAsync(_file, voice.StreamIndex, _closed.Token);
+            var before = Timeline.OutputDuration(q);
+            if (peaks.Length > 0 && peaks.Max() >= 0.02) foreach (var (from, to) in MediaAnalysis.Silences(peaks)) q = Timeline.RemoveRange(q, from, to);
+            var saved = before - Timeline.OutputDuration(q);
+            if (saved > TimeSpan.FromSeconds(0.5)) done.Add($"cut {saved.TotalSeconds:0} seconds of pauses");
+        }
+        if (sound.IsChecked == true && voice is not null) { q = q with { AudioTracks = q.AudioTracks.Select(t => t == voice ? t with { ReduceNoise = true, Normalize = true } : t).ToList() }; done.Add("improved the sound"); }
+        if (zooms.IsChecked == true) { q = Camera.AddAutomaticZooms(q); if (q.Events.Any(e => e is ZoomEvent { Automatic: true })) done.Add("added zooms"); }
+        if (done.Count == 0) { Toast("Nothing needed tidying."); return; }
+        _edit.Apply(q);
+        if (found is { Count: > 0 }) ShowSide(true);
+        var list = done.Count == 1 ? done[0] : string.Join(", ", done.SkipLast(1)) + " and " + done[^1];
+        ToastUndo(char.ToUpper(list[0]) + list[1..] + ".");
     }
 
     private async Task TranscribeAsync()
@@ -154,7 +259,7 @@ internal sealed class EditorView : UserControl
         await Dialogs.Progress(this, "Transcribing", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, stream, chosen, code, new WordList(AppSettings.Current.Words, p.Client), progress, ct));
         if (found.Count == 0) throw new InvalidOperationException("No speech was found in that track.");
         _edit.Apply(_edit.Current with { Events = [.. _edit.Current.Events.Where(e => e is not CaptionEvent), .. KeepRetakenWords(_edit.Current, found)] });
-        _status.Text = $"{found.Count} captions";
+        ToastUndo("The transcript is ready.");
         ShowSide(true);
     }
 
@@ -177,7 +282,7 @@ internal sealed class EditorView : UserControl
         var volume = track is not null && _waves.TryGetValue(track.StreamIndex, out var peaks) ? await VoiceRecorder.MatchVolumeAsync(file, peaks, c.Start, c.End) * track.Volume : 1;
         var p = Voiceovers.Add(_edit.Current, new VoiceoverEvent { Start = c.Start, Duration = c.Duration, File = name, TakeLength = length, Volume = Math.Round(volume, 2) });
         _edit.Apply(p with { Events = p.Events.Select(e => e.Id == id ? c with { Text = text } : e).ToList() });
-        _status.Text = "The new take is in. Undo brings the original back.";
+        ToastUndo("Your new take is in.");
         await SeekAsync(c.Start);
     }
 
@@ -196,12 +301,12 @@ internal sealed class EditorView : UserControl
             {
                 var peaks = _waves[t.StreamIndex] = await MediaAnalysis.WaveformAsync(_file, t.StreamIndex, _closed.Token);
                 _timeline.SetWave(t.StreamIndex, peaks);
-                if (t.Kind == AudioKind.Microphone && peaks.Length > 50 && peaks.Max() < 0.003) _status.Text = "The microphone track is silent. Check which microphone is selected.";
+                if (t.Kind == AudioKind.Microphone && peaks.Length > 50 && peaks.Max() < 0.003) Toast("The microphone recorded only silence. Check which one is selected before the next recording.");
             }
             _timeline.SetThumbnails(await Task.Run(() => MediaAnalysis.ThumbnailsAsync(_edit.Current, _file, 16, ct: _closed.Token)));
         }
         catch (OperationCanceledException) { }
-        catch (MediaException e) { _status.Text = e.Message; }
+        catch (MediaException e) { Toast(e.Message); }
     }
 
     // ---- playback ----
@@ -217,7 +322,9 @@ internal sealed class EditorView : UserControl
     {
         _timeline.SetPosition(_player.Position, _player.IsPlaying);
         if (_side.Content == _transcript) _transcript.Follow(_player.Position, _player.IsPlaying);
-        _time.Text = $"{TimeText.Format(_player.Position)} / {TimeText.Format(_edit.Current.Duration)}   finished: {TimeText.Format(Timeline.OutputDuration(_edit.Current))}";
+        var total = Timeline.OutputDuration(_edit.Current);
+        _time.Text = TimeText.Format(Timeline.ToOutput(_edit.Current, _player.Position));
+        _length.Text = "of " + TimeText.Format(total) + (_edit.Current.Duration - total > TimeSpan.FromSeconds(0.1) ? $", {TimeText.Format(_edit.Current.Duration - total)} cut" : "");
     }
     private async Task TogglePlay() { if (_player.IsPlaying) { await _player.PauseAsync(); _player.ShowCurrent(); } else { ChooseTool(null); _player.Play(); } }
     private async Task SeekAsync(TimeSpan t) { await _player.SeekAsync(t); UpdateTime(); }
@@ -225,7 +332,7 @@ internal sealed class EditorView : UserControl
     // ---- editing ----
     private void OnEdited()
     {
-        _unsaved = true; _autosave.Stop(); _autosave.Start();
+        _unsaved = true; _saved.Text = ""; _autosave.Stop(); _autosave.Start();
         if (_video.Selected is { } id && _edit.Current.Events.All(e => e.Id != id)) { _video.Selected = _timeline.Selected = null; ShowInspector(); }
         else if (!_fromInspector) ShowInspector();
         if (!_player.IsPlaying) _video.Compose();
@@ -237,19 +344,19 @@ internal sealed class EditorView : UserControl
     private void RefreshButtons()
     {
         _undo.IsEnabled = _edit.CanUndo; _redo.IsEnabled = _edit.CanRedo;
-        foreach (var (t, b) in _toolButtons) if (_video.Tool == t) b.Classes.Add("primary"); else b.Classes.Remove("primary");
+        foreach (var b in _toolButtons.Values) b.Classes.Set("on", _video.Tool is { } t && _toolButtons[t] == b);
     }
     private void ChooseTool(string? tool)
     {
         _video.Tool = tool;
         if (tool is not null) { if (_player.IsPlaying) _ = TogglePlay(); Select(null, null); }
         _video.Cursor = tool is null ? Cursor.Default : new Cursor(StandardCursorType.Cross);
-        _video.Compose(); RefreshButtons();
+        _video.Compose(); RefreshButtons(); ShowTip();
     }
     private void Select(Guid? id, int? clip)
     {
         _video.Selected = _timeline.Selected = id; _timeline.SelectedClip = clip;
-        if ((id is not null || clip is not null) && _side.Content == _transcript) ShowSide(false);
+        if (id is not null && _side.Content == _transcript) ShowSide(false);
         ShowInspector(); _timeline.InvalidateVisual(); _video.Compose();
     }
 
@@ -281,6 +388,7 @@ internal sealed class EditorView : UserControl
                 Text = shape == AnnotationShape.Text ? "Text" : shape == AnnotationShape.Step ? (_edit.Current.Events.OfType<AnnotationEvent>().Count(n => n.Shape == AnnotationShape.Step) + 1).ToString() : null
             };
         }
+        if (!AppSettings.Current.SeenEditorTip) AppSettings.Change(x => x with { SeenEditorTip = true });
         _edit.AddEvent(e);
         ChooseTool(null);
         Select(e.Id, null);
@@ -305,7 +413,7 @@ internal sealed class EditorView : UserControl
         var p = _edit.Current; var n = 0;
         foreach (var (from, to) in MediaAnalysis.Silences(peaks)) { p = Timeline.RemoveRange(p, from, to); n++; }
         _edit.Apply(p);
-        _status.Text = n == 0 ? "No long silences found." : $"Cut {n} silence{(n == 1 ? "" : "s")}. Undo brings them back.";
+        if (n == 0) Toast("No long pauses found."); else ToastUndo($"Cut {n} pause{(n == 1 ? "" : "s")}.");
     }
     private void DeleteSelected()
     {
@@ -331,6 +439,7 @@ internal sealed class EditorView : UserControl
             (Key.S, false) => Split,
             (Key.I, false) => () => _edit.Apply(Timeline.TrimStart(_edit.Current, _player.Position)),
             (Key.O, false) => () => _edit.Apply(Timeline.TrimEnd(_edit.Current, _player.Position)),
+            (>= Key.D1 and <= Key.D7, false) => () => ChooseTool(Rail[e.Key - Key.D1].Tool),
             (Key.Escape, false) => () => { ChooseTool(null); Select(null, null); },
             _ => null
         };
@@ -359,7 +468,7 @@ internal sealed class EditorView : UserControl
         if (e is not null)
         {
             var id = e.Id;
-            items.Add(Ui.Text(e switch { AnnotationEvent a => a.Shape == AnnotationShape.Rectangle ? "Box" : a.Shape.ToString(), ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", _ => "Item" }, 17, true));
+            items.Add(Ui.Text(e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Step => "Numbered step", AnnotationShape.Mask or AnnotationShape.Blur or AnnotationShape.Pixelate => "Hidden area", var other => other.ToString() }, ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", _ => "Item" }, 17, true));
             if (e is VoiceoverEvent take)
             {
                 items.Add(Ui.Text($"{take.TakeLength.TotalSeconds:0.0} s of new speech at {TimeText.Format(take.Start)}." + (take.SlowedPicture ? " The picture is slowed down here to fit it." : ""), 12, color: Ui.Dim));
@@ -381,6 +490,12 @@ internal sealed class EditorView : UserControl
         switch (e)
         {
             case AnnotationEvent a:
+                void Style(params (AnnotationShape Shape, string Name)[] choices) => items.Insert(1, Ui.Labeled("Style", Ui.Choice(choices.Select(x => x.Name), choices.First(x => x.Shape == a.Shape).Name, v =>
+                {
+                    Change<AnnotationEvent>(a.Id, x => x with { Shape = choices.First(y => y.Name == v).Shape }, "style"); Dispatcher.UIThread.Post(ShowInspector);
+                })));
+                if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle) Style((AnnotationShape.Rectangle, "Box"), (AnnotationShape.Circle, "Circle"));
+                if (a.IsRedaction) Style((AnnotationShape.Mask, "Cover completely"), (AnnotationShape.Blur, "Blur"), (AnnotationShape.Pixelate, "Pixelate"));
                 if (a.Shape is AnnotationShape.Text or AnnotationShape.Step)
                 {
                     var box = new TextBox { Text = a.Text, AcceptsReturn = a.Shape == AnnotationShape.Text };
@@ -401,7 +516,7 @@ internal sealed class EditorView : UserControl
                 if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle or AnnotationShape.Arrow)
                     items.Add(Ui.Slider("Thickness", a.Thickness, 1, 24, v => $"{v:0}", v => Change<AnnotationEvent>(a.Id, x => x with { Thickness = Math.Round(v) }, "thickness")));
                 if (!a.IsRedaction) items.Add(Ui.Check("Fade in and out", a.Animate, v => Change<AnnotationEvent>(a.Id, x => x with { Animate = v }, "fade")));
-                if (a.Shape is AnnotationShape.Blur or AnnotationShape.Pixelate) items.Add(Ui.Text("For passwords or client data, use Mask: it removes the content completely. Check the whole time range, since a mask does not follow things that move.", 12, color: Ui.Dim));
+                if (a.Shape is AnnotationShape.Blur or AnnotationShape.Pixelate) items.Add(Ui.Text("For passwords or client data, use “Cover completely”: it removes the content completely. Check the whole time range, since it does not follow things that move.", 12, color: Ui.Dim));
                 break;
             case ZoomEvent z:
                 items.Add(Ui.Slider("Strength", z.Scale, 1.05, 6, v => $"{v:0.0}×", v => Change<ZoomEvent>(z.Id, x => x with { Scale = v, Automatic = false }, "scale")));
@@ -422,7 +537,7 @@ internal sealed class EditorView : UserControl
                 items.Add(Ui.Button("Cut this sentence", () => _edit.Apply(Timeline.RemoveRange(_edit.Current, c.Start, c.End)), "Removes it from the finished video"));
                 break;
         }
-        if (e is not null) { items.Add(Ui.Button("Delete", DeleteSelected, "Delete key")); return; }
+        if (e is not null) { items.Add(Ui.Button("Delete", DeleteSelected, "Delete key").With(Icons.Trash).Quiet()); return; }
 
         if (_timeline.SelectedClip is { } i && i < Timeline.ClipsOf(p).Count)
         {
@@ -433,21 +548,21 @@ internal sealed class EditorView : UserControl
             items.Add(Ui.Button(clip.Removed ? "Put back" : "Cut this part", DeleteSelected, "Delete key"));
             return;
         }
-        items.Add(Ui.Text("Project", 17, true));
-        items.Add(Ui.Labeled("Client", Ui.Field(p.Client ?? "", s => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Client = s.Trim() }); } finally { _fromInspector = false; } return true; })));
-        if (p.Events.OfType<ClickEvent>().Any()) items.Add(Ui.Check("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v })));
         if (Captions.Of(p).Any()) items.Add(Ui.Check("Show captions in the video", p.BurnCaptions, v => _edit.Apply(_edit.Current with { BurnCaptions = v })));
+        if (p.Events.OfType<ClickEvent>().Any()) items.Add(Ui.Check("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v })));
         for (var n = 0; n < p.AudioTracks.Count; n++)
         {
             var (t, k) = (p.AudioTracks[n], n);
-            items.Add(Ui.Text(t.Name, 14, true));
+            var mute = Ui.Check("Mute", t.Muted, v => ChangeTrack(k, x => x with { Muted = v }, "mute"));
+            var name = new DockPanel(); DockPanel.SetDock(mute, Dock.Right); name.Children.Add(mute); name.Children.Add(Ui.Text(t.Kind == AudioKind.System ? "Computer sound" : t.Name, 15, true));
+            items.Add(name);
             items.Add(Ui.Slider("Volume", t.Volume * 100, 0, 300, v => $"{v:0}%", v => ChangeTrack(k, x => x with { Volume = Math.Round(v) / 100 }, "volume")));
-            items.Add(Ui.Check("Mute", t.Muted, v => ChangeTrack(k, x => x with { Muted = v }, "mute")));
             items.Add(Ui.Check("Reduce background noise", t.ReduceNoise, v => ChangeTrack(k, x => x with { ReduceNoise = v }, "noise")));
             items.Add(Ui.Check("Even out loudness", t.Normalize, v => ChangeTrack(k, x => x with { Normalize = v }, "normal")));
-            items.Add(Ui.Slider("Shift sound", t.OffsetMilliseconds, -500, 500, v => $"{v:+0;-0;0} ms", v => ChangeTrack(k, x => x with { OffsetMilliseconds = (int)v }, "offset")));
+            items.Add(new Expander { Header = "Sound is early or late", HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = t.OffsetMilliseconds != 0,
+                Content = Ui.Slider("Move it by", t.OffsetMilliseconds, -500, 500, v => $"{v:+0;-0;0} ms", v => ChangeTrack(k, x => x with { OffsetMilliseconds = (int)v }, "offset")) });
         }
-        items.Add(Ui.Text("Choose a tool above and drag on the picture to mark something. Click anything on the timeline to change it.", 12, color: Ui.Dim));
+        items.Add(Ui.Labeled("Client name, used in lists and transcripts", Ui.Field(p.Client ?? "", s => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Client = s.Trim() }); } finally { _fromInspector = false; } return true; })));
     }
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
@@ -459,8 +574,8 @@ internal sealed class EditorView : UserControl
         _unsaved = false;
         async Task Write()
         {
-            try { await _main.Store.SaveAsync(_edit.Current); _status.Text = "Saved"; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _unsaved = true; _status.Text = "Could not save: " + e.Message; }
+            try { await _main.Store.SaveAsync(_edit.Current); _saved.Text = "Saved"; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _unsaved = true; _saved.Text = "Not saved: " + e.Message; }
         }
         await (_saving = Write());
     }
@@ -469,10 +584,11 @@ internal sealed class EditorView : UserControl
         if (_closed.IsCancellationRequested) return;
         _autosave.Stop();
         await SaveAsync();
-        if (_unsaved) throw new IOException(_status.Text);
+        if (_unsaved) throw new IOException(_saved.Text);
         _closed.Cancel();
         await _player.DisposeAsync();
         _main.Store.DeleteUnusedTakes(_edit.Current);
+        if (_edit.CanUndo) try { File.Delete(Path.Combine(_main.Store.FolderOf(_edit.Current.Id), "cover.jpg")); } catch (IOException) { } // the library draws a new one
     }
 
     private static string FileName(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is ':' or '/' or '\\' ? '-' : c)).Trim();
@@ -485,33 +601,38 @@ internal sealed class EditorView : UserControl
         path += "." + extension; // the dialog asked about replacing a different name, so ask again for this one
         return !File.Exists(path) || await Dialogs.Confirm(this, "Replace this file?", $"“{Path.GetFileName(path)}” already exists.", "Replace") ? path : null;
     }
+    private void Open(string path) => _ = TopLevel.GetTopLevel(this)?.Launcher.LaunchUriAsync(new Uri(path));
+    private void Done(string what, string path) => Toast($"{what} {Path.GetFileName(path)}", "Show in folder", () => Open(Path.GetDirectoryName(path)! + Path.DirectorySeparatorChar));
     private async Task ExportAsync()
     {
         await _player.PauseAsync();
         var s = _edit.Current.Export; var p = _edit.Current;
         var sizes = new List<(int H, string Name)> { (0, $"Same as the recording ({p.Width}×{p.Height})") };
         foreach (var h in new[] { 2160, 1440, 1080, 720, 480 }) if (h < p.Height) sizes.Add((h, $"{h}p"));
-        var format = Ui.Choice(Enum.GetValues<ExportFormat>(), s.Format); var quality = Ui.Choice(Enum.GetValues<ExportQuality>(), s.Quality);
+        RadioButton Kind(ExportFormat f, string text, string about) => new() { GroupName = "format", Tag = f, IsChecked = s.Format == f, Content = new StackPanel { Margin = new Thickness(4, 0, 0, 0), Children = { Ui.Text(text, 14, true), Ui.Text(about, 13, color: Ui.Dim) } } };
+        RadioButton[] kinds = [Kind(ExportFormat.Mp4, "Video", "MP4. Plays everywhere, and right for almost everything."), Kind(ExportFormat.WebM, "Web video", "WebM. Smaller, for your own website."), Kind(ExportFormat.Gif, "Animated GIF", "Short and silent, for emails and help pages.")];
+        string[] qualities = ["Smaller file", "Balanced", "Best quality"];
+        var quality = Ui.Choice(qualities, qualities[(int)s.Quality]);
         var size = Ui.Choice(sizes.Select(x => x.Name), sizes.FirstOrDefault(x => x.H == s.Height, sizes[0]).Name);
-        var gpu = Ui.Check("Use the graphics card if it can (MP4 only)", s.HardwareEncoding);
+        var gpu = Ui.Check("Use the graphics card if possible (MP4)", s.HardwareEncoding);
         var burn = Ui.Check("Show captions in the video", p.BurnCaptions); var srt = Ui.Check("Also save a subtitle file (.srt)", s.SubtitleFile);
         burn.IsVisible = srt.IsVisible = Captions.Of(p).Any();
-        if (!await Choose("Export video", "Choose where to save…", Ui.Labeled("Format", format), Ui.Labeled("Size", size), Ui.Labeled("Quality", quality), gpu, burn, srt,
-                Ui.Text($"Finished length: {TimeText.Format(Timeline.OutputDuration(p))}. Chapters go into MP4 and WebM files.", 12, color: Ui.Dim))) return;
-        s = new ExportSettings { Format = (ExportFormat)format.SelectedItem!, Quality = (ExportQuality)quality.SelectedItem!, Height = sizes.First(x => x.Name == (string)size.SelectedItem!).H, HardwareEncoding = gpu.IsChecked == true, SubtitleFile = srt.IsChecked == true };
+        var more = new Expander { Header = "Size and quality", HorizontalAlignment = HorizontalAlignment.Stretch, Content = Dialogs.Spaced(Ui.Labeled("Size", size), Ui.Labeled("Quality", quality), gpu) };
+        if (!await Choose("Export video", "Choose where to save…", Ui.Text($"{TimeText.Format(Timeline.OutputDuration(p))} long", 14, color: Ui.Dim), kinds[0], kinds[1], kinds[2], burn, srt, more)) return;
+        s = new ExportSettings { Format = (ExportFormat)kinds.First(k => k.IsChecked == true).Tag!, Quality = (ExportQuality)Math.Max(0, quality.SelectedIndex), Height = sizes.First(x => x.Name == (string)size.SelectedItem!).H, HardwareEncoding = gpu.IsChecked == true, SubtitleFile = srt.IsChecked == true };
         var show = burn.IsChecked == true;
         if (s != _edit.Current.Export || show != p.BurnCaptions) _edit.Apply(_edit.Current with { Export = s, BurnCaptions = show });
         p = _edit.Current;
         if (await SavePathAsync("Export video", s.Format switch { ExportFormat.WebM => "webm", ExportFormat.Gif => "gif", _ => "mp4" }, s.Format.ToString()) is not { } path) return;
         await Dialogs.Progress(this, "Exporting video", (progress, ct) => Exporter.ExportAsync(p, _file, _cursor, path, progress, ct));
-        _status.Text = "Exported " + Path.GetFileName(path);
+        Done("Exported", path);
     }
     private async Task<bool> Choose(string title, string action, params Control[] content)
     {
         var w = new Window { Title = title, SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var ok = new Button { Content = action, IsDefault = true }.Primary(); var cancel = new Button { Content = "Cancel", IsCancel = true };
         ok.Click += (_, _) => w.Close(true); cancel.Click += (_, _) => w.Close(false);
-        w.Content = new Border { Padding = new Thickness(24), Width = 400, Child = Ui.Column([Ui.Text(title, 18, true), .. content, Ui.Row(ok, cancel)]) };
+        w.Content = new Border { Padding = new Thickness(24), Width = 430, Child = Dialogs.Spaced([Ui.Text(title, 19, true), .. content, Dialogs.Right(cancel, ok)]) };
         return await w.ShowDialog<bool>(_main);
     }
     private async Task ScreenshotAsync()
@@ -519,14 +640,14 @@ internal sealed class EditorView : UserControl
         var (p, t) = (_edit.Current, _player.Position);
         if (await SavePathAsync("Save picture", "png", "PNG picture") is not { } path) return;
         await File.WriteAllBytesAsync(path, await Exporter.ScreenshotAsync(p, _file, _cursor, t));
-        _status.Text = "Saved " + Path.GetFileName(path);
+        Done("Saved", path);
     }
     private async Task PackageAsync()
     {
         if (await SavePathAsync("Save project file", "showflow", "Showflow project") is not { } path) return;
-        _status.Text = "Saving…";
+        Toast("Saving…");
         await _main.Store.ExportPackageAsync(_edit.Current, path);
-        _status.Text = "Saved " + Path.GetFileName(path);
+        Done("Saved", path);
     }
     private async Task GuideAsync()
     {
@@ -538,6 +659,6 @@ internal sealed class EditorView : UserControl
         var folder = Path.Combine(root, FileName(p.Title) + " guide");
         if (Directory.Exists(folder) && !await Dialogs.Confirm(this, "Replace the guide?", "There is already a guide for this recording there. Any changes you made to it will be lost.", "Replace")) return;
         await Dialogs.Progress(this, "Making the guide", (progress, ct) => GuideWriter.WriteAsync(p, _file, _cursor, folder, progress, ct));
-        _status.Text = "Guide saved in " + Path.GetFileName(folder);
+        Toast("The guide is ready.", "Open it", () => Open(Path.Combine(folder, "guide.html")));
     }
 }

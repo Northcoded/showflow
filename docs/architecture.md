@@ -20,11 +20,18 @@
 
 **One clock.** Every input is placed on the same wall-clock origin. Sound is placed by its arrival and then by counting samples. FFmpeg's automatic compensation (`aresample=async`) must not be used for this: it replaced half a second of speech with silence.
 
-**FFmpeg as a program, not a library.** A codec crash cannot take the window down, packaging is one file, and the same binary decodes the preview and the export. The cost is a short delay when scrubbing and at each cut in the preview.
+**FFmpeg as a program, not a library.** A codec crash cannot take the window down, packaging is one file, and the same binary decodes the preview and the export. Two things hide its start-up time: the next stretch is already being decoded before a cut is reached, and dragging shows small pictures from `scrub.cache` until the exact frame arrives.
 
 **Speech recognition runs in a second Showflow process** (`--transcribe`), so a crash in it cannot take unsaved work down. Captions are ordinary timeline events, which is why dragging, undo and cutting needed no special handling. Words recognised where the track is silent are dropped, because Whisper invents phrases in silence.
 
 **A re-recorded sentence is an event, not an edit to the sound file.** It mutes the microphone for that stretch and plays a small WAV beside it. Takes are laid over the sound after cuts and speeds, so the new voice always plays at natural speed even where the picture is slowed to make room. Takes nobody uses are deleted when the project is closed, not before, because undo may want them.
+
+## Interface rules
+
+- Orange marks the one next step on a screen. Red only ever means recording. Everything around the picture is neutral grey, so that its colours are seen as they are.
+- A button is on screen only if it is needed all the time. Variations are chosen after drawing, not before.
+- Results are announced in a short message with **Undo** or **Show in folder**, not in a dialog.
+- Icons come from Lucide: add a name to `packaging/make-icons.py` and run it.
 
 ## Capture
 

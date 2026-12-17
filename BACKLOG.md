@@ -65,7 +65,9 @@ Last updated: 17 December 2026.
 | Cut silences | Engine tested |
 | Transcript panel: cut, put back or correct the video by its words | Tested |
 | Several recordings in one project, reordering parts | Pending |
-| Preview pauses for a moment at each cut | Known limitation; exports are seamless |
+| Playback runs straight across cuts | Tested: longest wait between pictures under 50 ms on a slow virtual machine |
+| Instant scrubbing from small stored pictures | Tested. They are made in the background the first time a recording is opened |
+| Polish: pauses, sound, zooms and transcript in one step | Tested by hand |
 
 ## 3. Camera
 

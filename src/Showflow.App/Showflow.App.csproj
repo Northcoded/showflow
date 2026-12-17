@@ -14,6 +14,9 @@
     <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <ProjectReference Include="../Showflow.Media/Showflow.Media.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Fonts/*.ttf" />
+  </ItemGroup>
   <!-- Packaging puts the bundled tools here: files on Linux, ffmpeg.gz inside the EXE on Windows. -->
   <ItemGroup Condition="'$(BundledTools)' != ''">
     <EmbeddedResource Include="$(BundledTools)/*.gz" LogicalName="%(Filename)%(Extension)" />

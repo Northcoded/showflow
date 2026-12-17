@@ -1,41 +1,47 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Showflow.Media.Capture;
 
 namespace Showflow.App;
 
-/// <summary>The small always-on-top controls shown while recording.</summary>
+/// <summary>The small always-on-top controls shown while recording. Drag it anywhere.</summary>
 internal sealed class RecorderBar : Window
 {
-    private readonly MainWindow _main;
     private bool _done;
     [DllImport("user32.dll")] private static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
 
     public RecorderBar(MainWindow main)
     {
-        _main = main;
-        Title = "Showflow is recording"; Topmost = true; CanResize = false; SizeToContent = SizeToContent.WidthAndHeight;
+        Title = "Showflow is recording"; Topmost = true; CanResize = false; SizeToContent = SizeToContent.WidthAndHeight; SystemDecorations = SystemDecorations.None;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        if (main.Screens.Primary is { } screen) Position = new PixelPoint(screen.WorkingArea.Right - (int)(460 * screen.Scaling), screen.WorkingArea.Bottom - (int)(130 * screen.Scaling));
-        var time = Ui.Text("0:00.0", 18, true); time.MinWidth = 84;
-        var note = Ui.Text("", 12, color: Ui.Dim);
+        if (main.Screens.Primary is { } screen) Position = new PixelPoint(screen.WorkingArea.X + (screen.WorkingArea.Width - (int)(340 * screen.Scaling)) / 2, screen.WorkingArea.Bottom - (int)(90 * screen.Scaling));
+        var time = Ui.Text("0:00", 18, true); time.MinWidth = 58; time.FontFeatures = Ui.Digits; time.TextWrapping = TextWrapping.NoWrap;
+        var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 12, Height = 12, Fill = Ui.Red, Margin = new Thickness(4, 0, 2, 0) };
+        var note = Ui.Text("", 13, color: Ui.Dim); note.TextWrapping = TextWrapping.NoWrap; note.IsVisible = false;
         var r = main.Recorder;
         Button pause = null!;
-        pause = Ui.Button("Pause", async () =>
+        pause = Ui.IconButton(Icons.Pause, "Pause. Nothing is recorded until you resume.", async () =>
         {
             if (r.State == RecorderState.Recording) await r.PauseAsync(); else await r.ResumeAsync();
-            pause.Content = r.State == RecorderState.Paused ? "Resume" : "Pause";
-        });
+            var paused = r.State == RecorderState.Paused;
+            pause.Content = Ui.Icon(paused ? Icons.Play : Icons.Pause, 20); ToolTip.SetTip(pause, paused ? "Resume" : "Pause. Nothing is recorded until you resume.");
+            dot.Opacity = paused ? 0.25 : 1;
+        }, 20);
         var markers = 0;
-        var mark = Ui.Button("Add marker", () => { r.AddMarker(); note.Text = $"{++markers} marker{(markers == 1 ? "" : "s")}"; });
-        var stop = Ui.Button("Stop", main.StopRecordingAsync).Primary();
-        Content = new Border { Padding = new Thickness(14, 10), Child = Ui.Row(time, pause, mark, stop, note) };
+        var mark = Ui.IconButton(Icons.Marker, "Mark this moment. Each mark becomes a chapter and a step in the guide.", () => { r.AddMarker(); note.Text = $"{++markers} marked"; note.IsVisible = true; }, 20);
+        var stop = Ui.Button("Finish", main.StopRecordingAsync).Primary();
+        var row = Ui.Row(dot, time, pause, mark, note, stop); row.Spacing = 8;
+        var body = new Border { Background = Ui.Stage, BorderBrush = Ui.Raised, BorderThickness = new Thickness(1), Padding = new Thickness(12, 9), Child = row };
+        body.PointerPressed += (_, e) => { if (e.GetCurrentPoint(body).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };
+        Content = body;
         var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Normal, (_, _) =>
         {
-            time.Text = Core.TimeText.Format(r.Elapsed);
-            if (r.FreeBytes < 3L << 30) note.Text = $"Only {r.FreeBytes >> 20} MB of disk space left";
+            time.Text = r.Elapsed.TotalHours >= 1 ? r.Elapsed.ToString(@"h\:mm\:ss") : r.Elapsed.ToString(@"m\:ss");
+            if (r.FreeBytes < 3L << 30) { note.Text = $"Only {r.FreeBytes >> 20} MB free"; note.IsVisible = true; }
         });
         timer.Start();
         Opened += (_, _) =>

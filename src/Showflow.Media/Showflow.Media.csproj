@@ -3,6 +3,10 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Labels and captions look the same on every computer because the typeface comes along. -->
+    <EmbeddedResource Include="../Showflow.App/Fonts/Figtree_700Bold.ttf" LogicalName="label.ttf" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Same SkiaSharp that Avalonia uses, so only one native copy ships. -->
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="2.88.9" />
