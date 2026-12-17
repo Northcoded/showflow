@@ -44,6 +44,12 @@ public static class Exporter
             var errors = encoder.StandardError.ReadToEndAsync(CancellationToken.None);
             try { await RenderAsync(p, source, cursor, sections, width, height, fps, encoder.StandardInput.BaseStream, n => progress?.Report(0.98 * n / total), ct); }
             catch (IOException) when (!ct.IsCancellationRequested) { } // the encoder gave up; its own message below says why
+            catch
+            {
+                Kill(encoder); // and wait, because Windows cannot delete the unfinished file while it is open
+                await encoder.WaitForExitAsync(CancellationToken.None);
+                throw;
+            }
             finally { try { encoder.StandardInput.Close(); } catch (IOException) { } }
             await encoder.WaitForExitAsync(CancellationToken.None);
             ct.ThrowIfCancellationRequested();
@@ -53,7 +59,10 @@ public static class Exporter
         }
         finally
         {
-            try { File.Delete(part); work.Delete(true); } catch (IOException) { }
+            for (var attempt = 0; attempt < 10; attempt++)
+                try { File.Delete(part); break; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { await Task.Delay(100, CancellationToken.None); } // a virus scanner may still be looking at it
+            try { work.Delete(true); } catch (IOException) { }
         }
     }
 

@@ -66,6 +66,17 @@ public static class SelfTest
                 if (requireAudio) Check(peaks.Skip(50).Count(x => x > 0.05) > peaks.Length / 2, $"“{t.Name}” is not silent");
             }
 
+            // A nearly still screen: one new frame every four seconds must still give a full-length, steady video.
+            using (var still = new Recorder(store) { TestSource = "color=c=red:s=641x361:r=1/4,realtime" })
+            {
+                await still.StartAsync(new RecordingOptions(sources[0]) { Microphone = mic });
+                await Task.Delay(2500);
+                var expected = still.Elapsed; var q = await still.StopAsync();
+                var frames = System.Text.RegularExpressions.Regex.Match(await FFmpeg.DescribeAsync("-i", store.MediaPath(q)!, "-map", "0:v", "-f", "null", "-"), @"frame=\s*(\d+)(?!.*frame=)", System.Text.RegularExpressions.RegexOptions.Singleline).Groups[1].Value;
+                Check(q.Width == 640 && Math.Abs(int.Parse(frames) / 30.0 - expected.TotalSeconds) < 0.7, $"a still screen records at full length ({frames} frames for {expected.TotalSeconds:0.00} s)");
+                store.Delete(q.Id);
+            }
+
             // A power cut: the files as they are in the middle of a recording, without any of the normal ending.
             await recorder.StartAsync(new RecordingOptions(sources.First(x => x.Kind == SourceKind.Monitor)) { Microphone = mic });
             await Task.Delay(4000);

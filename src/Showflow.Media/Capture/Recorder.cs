@@ -32,6 +32,9 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
     private Process? _ffmpeg;
     private Task<string> _log = Task.FromResult("");
     private WaylandHelper? _wayland;
+    private FramePump? _pump;
+    /// <summary>Tests: an FFmpeg source to record through the frame pump instead of the real screen.</summary>
+    internal string? TestSource { get; set; }
     private readonly List<IDisposable> _audio = [];
     private CursorTracker? _cursor;
     private string? _token;
@@ -97,7 +100,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
     {
         var name = $"part-{_project.Segments.Count + 1:000}.mkv";
         var path = Path.Combine(store.FolderOf(_project.Id), name);
-        var attempts = OperatingSystem.IsWindows() ? (_windowsBackend is null ? new[] { "gfxcapture", "gdigrab" } : [_windowsBackend])
+        var attempts = TestSource is not null ? ["gfxcapture"] : OperatingSystem.IsWindows() ? (_windowsBackend is null ? new[] { "gfxcapture", "gdigrab" } : [_windowsBackend])
             : [CaptureSources.IsWayland ? "pipewire" : "x11grab"];
         for (var i = 0; ; i++)
             try
@@ -120,7 +123,6 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         var (o, s) = (_options, _options.Source);
         var fps = o.FrameRate.ToString();
         var input = new List<string>();
-        var native = true; // the source stamps frames with wall-clock time itself
         switch (backend)
         {
             case "pipewire":
@@ -136,8 +138,9 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                 else input.AddRange(["-video_size", $"{s.Width}x{s.Height}", "-i", $"{display}+{s.X},{s.Y}"]);
                 break;
             case "gfxcapture":
-                native = false;
-                input.AddRange(["-f", "lavfi", "-i", $"gfxcapture={(s.Kind == SourceKind.Window ? "hwnd" : "hmonitor")}={s.Handle}:capture_cursor={(o.ShowCursor ? 1 : 0)}:max_framerate={fps},hwdownload,format=bgra"]);
+                _pump = new FramePump(TestSource ?? $"gfxcapture={(s.Kind == SourceKind.Window ? "hwnd" : "hmonitor")}={s.Handle}:capture_cursor={(o.ShowCursor ? 1 : 0)}:max_framerate={fps},hwdownload,format=bgra", o.FrameRate);
+                var (pw, ph) = await _pump.ReadyAsync(ct);
+                input.AddRange(["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", $"{pw}x{ph}", "-framerate", "1000", "-i", _pump.Url]);
                 break;
             case "gdigrab":
                 input.AddRange(["-thread_queue_size", "64", "-f", "gdigrab", "-framerate", fps, "-draw_mouse", o.ShowCursor ? "1" : "0"]);
@@ -164,7 +167,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             ? $"scale={fw}:{fh}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:-1:-1," : "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,";
         var args = new List<string> { "-loglevel", "warning", "-nostats", "-y", "-copyts" };
         args.AddRange(input);
-        args.AddRange(["-map", "0:v:0", "-filter:v:0", (native ? $"setpts=PTS-{origin}/TB" : $"setpts=(RTCTIME/1000000-{origin})/TB") +
+        args.AddRange(["-map", "0:v:0", "-filter:v:0", $"setpts=PTS-{origin}/TB" +
             $",fps={fps}:start_time=0,{fit}{Exporter.ToYuv},format=yuv420p"]);
         for (var i = 0; i < tracks.Count; i++)
             args.AddRange(["-map", $"{i + 1}:a:0", $"-filter:a:{i}", AudioClock(origin), $"-metadata:s:a:{i}", "title=" + tracks[i].Title]);
@@ -203,7 +206,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                 if (ffmpeg.HasExited) why = _options.Source.Kind == SourceKind.Window
                     ? "Recording stopped because the window was closed or can no longer be recorded."
                     : "Recording stopped: " + Summary(await _log);
-                else if (_wayland?.Closed is { } closed) why = closed;
+                else if ((_wayland?.Closed ?? _pump?.Closed) is { } closed) why = closed;
                 else if (tick % 20 == 0) { CheckDisk(); if (FreeBytes < StopBelow) why = "Recording stopped because the disk is almost full."; }
                 if (why is null) continue;
                 RecordingProject? saved = null;
@@ -247,6 +250,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         foreach (var a in _audio) a.Dispose();
         _audio.Clear();
         _wayland?.Dispose(); _wayland = null;
+        _pump?.Dispose(); _pump = null;
     }
 
     public async Task PauseAsync()

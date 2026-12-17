@@ -36,7 +36,8 @@ Last updated: 17 December 2026.
 | Feature | State |
 |---|---|
 | Wayland capture through the desktop portal and PipeWire | Needs your hardware |
-| Windows Graphics Capture, falling back to GDI capture | Screen tested on Windows Server; see the self-test log for the method used |
+| Windows Graphics Capture | Needs your hardware: the build server has no graphics card and refuses it. The steady-frame part behind it is tested |
+| Windows GDI capture, the fallback | Tested. May show black for some graphics-card-drawn windows |
 | X11 capture | Tested |
 | Separate microphone and system audio tracks | Tested on Linux; Windows (WASAPI) needs your hardware |
 | Sound and picture in step | Partial: no drift, within about 0.1 s in measurements on a slow virtual machine |
