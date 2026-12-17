@@ -44,6 +44,7 @@
             <TextBlock x:Name="ProjectsText" Text="Loading projects..." Foreground="#B8BAC7"/>
             <ListBox x:Name="ProjectsList" MinHeight="100" SelectionChanged="Selection_Changed"/>
             <Button Content="Open video in system player" Click="Play_Click"/>
+            <Button x:Name="ExportButton" Content="Export MP4" Click="Export_Click"/>
             <TextBlock Text="Chapter markers" FontWeight="SemiBold"/>
             <Grid ColumnDefinitions="110,*,Auto" ColumnSpacing="8">
               <TextBox x:Name="MarkerTime" Text="00:00:00" Watermark="HH:MM:SS"/>
