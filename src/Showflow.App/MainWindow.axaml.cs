@@ -12,9 +12,51 @@ public partial class MainWindow : Window
     private readonly LocalProjectStore _store = new();
     private IReadOnlyList<RecordingProject> _projects = Array.Empty<RecordingProject>();
 
+    private readonly DesktopRecorder _recorder = new();
+    private RecordingProject? _recording;
+    private readonly Stopwatch _clock = new();
+    private bool _transitioning;
+
+    private async void Record_Click(object? sender, RoutedEventArgs e)
+    {
+        if (_transitioning) return;
+        _transitioning = true;
+        RecordButton.IsEnabled = false;
+        try
+        {
+            if (_recorder.Active)
+            {
+                await _recorder.StopAsync();
+                var project = _recording! with { Duration = _clock.Elapsed };
+                await _store.SaveAsync(project);
+                _recording = null;
+                await RefreshProjectsAsync();
+                ProjectsList.SelectedIndex = _projects.ToList().FindIndex(p => p.Id == project.Id);
+                ProjectsText.Text = "Recording saved.";
+            }
+            else
+            {
+                _recording = new RecordingProject { Title = $"Recording {DateTime.Now:yyyy-MM-dd HH:mm:ss}", ScreenRecording = "screen.mp4" };
+                var folder = Path.Combine(_store.RootDirectory, _recording.Id.ToString("N"));
+                Directory.CreateDirectory(folder);
+                await _recorder.StartAsync(Path.Combine(folder, "screen.mp4"));
+                _clock.Restart();
+                ProjectsText.Text = "Recording desktop — click Stop recording to finish.";
+            }
+        }
+        catch (Exception ex) { ProjectsText.Text = ex.Message; }
+        finally
+        {
+            RecordButton.Content = _recorder.Active ? "Stop recording" : "New recording";
+            RecordButton.IsEnabled = true;
+            _transitioning = false;
+        }
+    }
+
     public MainWindow()
     {
         InitializeComponent();
+        Closing += (_, e) => { if (_recorder.Active || _transitioning) { e.Cancel = true; ProjectsText.Text = "Stop recording before closing."; } };
         Opened += async (_, _) => await RefreshProjectsAsync();
     }
 
