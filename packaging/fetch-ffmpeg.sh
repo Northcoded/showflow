@@ -12,6 +12,7 @@ esac
 out="$2"; mkdir -p "$out"; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 curl --fail --location --silent --show-error --retry 4 -o "$tmp/$file" "https://github.com/BtbN/FFmpeg-Builds/releases/download/$tag/$file"
 echo "$sum  $tmp/$file" | sha256sum --check --quiet
-case "$file" in *.zip) unzip -q "$tmp/$file" -d "$tmp" ;; *) tar -xf "$tmp/$file" -C "$tmp" ;; esac
+case "$file" in *.zip) # Git for Windows has no unzip, but Windows itself has a tar that reads zip files
+    if command -v unzip > /dev/null; then unzip -q "$tmp/$file" -d "$tmp"; else (cd "$tmp" && "$SYSTEMROOT/System32/tar.exe" -xf "$file"); fi ;; *) tar -xf "$tmp/$file" -C "$tmp" ;; esac
 cp "$tmp"/ffmpeg-*/bin/$exe "$out/"
 cp "$tmp"/ffmpeg-*/LICENSE.txt "$out/FFMPEG-LICENSE.txt"

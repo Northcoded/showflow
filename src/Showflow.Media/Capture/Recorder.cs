@@ -160,7 +160,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         var origin = (_partStart / 1e6).ToString("0.000000", CultureInfo.InvariantCulture);
         var fit = _size is var (fw, fh) // later parts must match the first one to be joined
             ? $"scale={fw}:{fh}:force_original_aspect_ratio=decrease,pad={fw}:{fh}:-1:-1," : "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,";
-        var args = new List<string> { "-loglevel", "info", "-nostats", "-y", "-copyts" };
+        var args = new List<string> { "-loglevel", "warning", "-nostats", "-y", "-copyts" };
         args.AddRange(input);
         args.AddRange(["-map", "0:v:0", "-filter:v:0", (native ? $"setpts=PTS-{origin}/TB" : $"setpts=(RTCTIME/1000000-{origin})/TB") +
             $",fps={fps}:start_time=0,{fit}{Exporter.ToYuv},format=yuv420p"]);
@@ -198,7 +198,9 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             {
                 await Task.Delay(250, ct);
                 string? why = null;
-                if (ffmpeg.HasExited) why = "Recording stopped: " + Summary(await _log);
+                if (ffmpeg.HasExited) why = _options.Source.Kind == SourceKind.Window
+                    ? "Recording stopped because the window was closed or can no longer be recorded."
+                    : "Recording stopped: " + Summary(await _log);
                 else if (_wayland?.Closed is { } closed) why = closed;
                 else if (tick % 20 == 0) { CheckDisk(); if (FreeBytes < StopBelow) why = "Recording stopped because the disk is almost full."; }
                 if (why is null) continue;

@@ -15,7 +15,7 @@ Last updated: 17 December 2026.
 |---|---|---|---|---|
 | 1 | Download one file | Tested | Same AppImage | Tested |
 | 2 | Launch | Tested | Needs your hardware | Needs your hardware (only the self-test mode has run) |
-| 3 | Choose a screen or window | Screen tested; window capture not yet run | Needs your hardware: the desktop's own dialog | Screen tested; window capture needs your hardware |
+| 3 | Choose a screen or window | Tested | Needs your hardware: the desktop's own dialog | Screen tested; window capture needs your hardware |
 | 4 | Choose a microphone | Tested with a virtual microphone | Same code as X11 | Needs your hardware |
 | 5–7 | Record, stop, save automatically | Tested | Frame capture tested from a PipeWire test source; the full permission flow needs your hardware | Tested without sound |
 | 8–9 | Play and scrub in the app | Tested | Same code | Tested without a sound device |
@@ -43,9 +43,9 @@ Last updated: 17 December 2026.
 | Pause and resume | Tested. Nothing is captured while paused |
 | Timer and live markers | Tested |
 | Recovery after a crash or power cut | Tested |
-| Stops and saves when the disk is nearly full, the source closes, or capture fails | Partial: written, not triggered in a test |
+| Stops and saves when the disk is nearly full, the source closes, or capture fails | Partial: closing the recorded window was tested; a full disk was not |
 | Mouse clicks and pointer path | X11 tested by hand; Windows needs your hardware; not possible on Wayland |
-| Quality setting, 15/30/60 fps | Partial: 30 fps tested |
+| Quality setting, 15/30/60 fps | Partial: 30 and 60 fps tested |
 | Region selection | Pending. Zoom or crop afterwards for now |
 | Hardware encoding while recording | Pending. Recording uses fast software encoding |
 | Global shortcuts | Pending |
@@ -69,7 +69,7 @@ Manual zooms, easing, strength, duration, direct pans between overlapping zooms,
 
 ## 4. Markup
 
-Boxes, circles, arrows, text, numbered steps, spotlight, blur, pixelate, privacy mask, click ripples, fades: **tested** (box and redactions by pixel checks; the rest share the same drawing code). Preview and export use the same renderer. Pending: pointer highlight, masks that follow moving content.
+Boxes, circles, arrows, text, numbered steps, spotlight, blur, pixelate, privacy mask, click ripples, fades: **tested** (box and redactions by pixel checks, the rest by eye). Preview and export use the same renderer. Pending: pointer highlight, masks that follow moving content.
 
 ## 5. Voiceover
 
