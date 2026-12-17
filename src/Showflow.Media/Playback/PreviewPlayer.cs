@@ -47,7 +47,8 @@ public sealed class PreviewPlayer : IAsyncDisposable
     /// <summary>Uses new cuts, speeds and volumes; restarts playback only if what is playing changed.</summary>
     public async Task UpdateAsync(RecordingProject p)
     {
-        var audible = !p.AudioTracks.SequenceEqual(_project.AudioTracks) || !Timeline.ClipsOf(p).SequenceEqual(Timeline.ClipsOf(_project));
+        var audible = !p.AudioTracks.SequenceEqual(_project.AudioTracks) || !Timeline.ClipsOf(p).SequenceEqual(Timeline.ClipsOf(_project)) ||
+                      !p.Events.OfType<VoiceoverEvent>().SequenceEqual(_project.Events.OfType<VoiceoverEvent>());
         _project = p;
         if (audible && IsPlaying) { await PauseAsync(); Play(); }
     }
@@ -129,12 +130,13 @@ public sealed class PreviewPlayer : IAsyncDisposable
         foreach (var clip in Timeline.Kept(p).ToList())
         {
             if (clip.End <= Position + FrameLength) continue;
-            await PlaySectionAsync(p, Position > clip.Start ? Position : clip.Start, clip.End, clip.Speed * Rate, ct);
+            await PlaySectionAsync(p, Position > clip.Start ? Position : clip.Start, clip.End, clip.Speed, Rate, ct);
         }
     }
 
-    private async Task PlaySectionAsync(RecordingProject p, TimeSpan from, TimeSpan to, double speed, CancellationToken outer)
+    private async Task PlaySectionAsync(RecordingProject p, TimeSpan from, TimeSpan to, double clipSpeed, double rate, CancellationToken outer)
     {
+        var speed = clipSpeed * rate;
         using var local = CancellationTokenSource.CreateLinkedTokenSource(outer);
         var ct = local.Token;
         var outFps = Math.Min(_fps, 30);
@@ -143,8 +145,19 @@ public sealed class PreviewPlayer : IAsyncDisposable
             "-vf", $"setpts=PTS/{N(speed)},fps={N(outFps)}:start_time=0,tpad=stop=-1:stop_mode=clone,scale={_width}:{_height}:flags=bilinear",
             "-t", N(length), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], output: true);
         _ = video.StandardError.ReadToEndAsync(CancellationToken.None);
-        using var sound = AudioFilters.Mix(p, 0, "mix") is { } mix
-            ? Start(["-loglevel", "error", "-ss", N(from), "-i", _file, "-filter_complex", $"{mix};[mix]{AudioFilters.Tempo(speed)}[out]", "-map", "[out]", "-t", N(length), "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"], output: true)
+        // New takes play at natural speed whatever the picture does, so they are added after the clip's own speed.
+        var start = Timeline.ToOutput(p, from); var end = start + (to - from) / clipSpeed;
+        var takes = AudioFilters.Takes(p, _file).Where(t => t.At < end && t.At + t.Take.TakeLength > start).ToList();
+        var mix = AudioFilters.Mix(p, 0, "mix", from);
+        string Graph()
+        {
+            var g = $"{mix ?? "anullsrc=r=48000:cl=stereo[mix]"};[mix]{AudioFilters.Tempo(clipSpeed)}[clip]";
+            if (takes.Count > 0) g += ";" + AudioFilters.Overlay(takes, "clip", 1, start, "all");
+            return $"{g};[{(takes.Count > 0 ? "all" : "clip")}]{AudioFilters.Tempo(rate)}[out]";
+        }
+        using var sound = mix is not null || takes.Count > 0
+            ? Start(["-loglevel", "error", "-ss", N(from), "-i", _file, .. takes.SelectMany(t => new[] { "-i", AudioFilters.TakePath(_file, t.Take) }),
+                "-filter_complex", Graph(), "-map", "[out]", "-t", N(length), "-f", "s16le", "-ar", "48000", "-ac", "2", "pipe:1"], output: true)
             : null;
         if (sound is not null) _ = sound.StandardError.ReadToEndAsync(CancellationToken.None);
         await using var k1 = ct.Register(() => { Kill(video); if (sound is not null) Kill(sound); });

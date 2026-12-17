@@ -77,6 +77,48 @@ public static class SelfTest
                 store.Delete(q.Id);
             }
 
+            // A sentence spoken again: a 440 Hz "voice" with two seconds replaced by a three-second 1000 Hz "take".
+            {
+                var voice = new RecordingProject { Title = "Retake", ScreenRecording = "recording.mkv" };
+                Directory.CreateDirectory(store.FolderOf(voice.Id));
+                var file = store.MediaPath(voice)!; var take = Path.Combine(store.FolderOf(voice.Id), "voice-test.wav");
+                await FFmpeg.RunAsync(["-y", "-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=8", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=8", "-c:v", "libx264", "-c:a", "pcm_s16le", "-metadata:s:a:0", "title=Microphone", file]);
+                await FFmpeg.RunAsync(["-y", "-f", "lavfi", "-i", "sine=f=1000:r=48000:d=3", "-af", "adelay=600:all=1,apad=pad_dur=0.7", take]);
+                var length = await VoiceRecorder.TrimAsync(take);
+                Check(Math.Abs(length.TotalSeconds - 3.26) < 0.1, $"silence around a take is trimmed ({length.TotalSeconds:0.00} s)");
+                voice = await Recorder.DescribeRecordingAsync(voice, file);
+                voice = Voiceovers.Add(voice, new VoiceoverEvent { Start = TimeSpan.FromSeconds(2), Duration = TimeSpan.FromSeconds(2), File = "voice-test.wav", TakeLength = length });
+                var result = Path.Combine(folder, "retake.mp4");
+                await Exporter.ExportAsync(voice, file, null, result);
+                async Task<int> Pitch(double at)
+                {
+                    var pcm = await FFmpeg.RunAsync(["-ss", FFmpeg.N(at), "-i", result, "-t", "0.5", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"]);
+                    var crossings = 0; for (var i = 2; i + 1 < pcm.Length; i += 2) if (BitConverter.ToInt16(pcm, i - 2) < 0 && BitConverter.ToInt16(pcm, i) >= 0) crossings++;
+                    return crossings * 2;
+                }
+                int before1 = await Pitch(1.2), during = await Pitch(2.5), late = await Pitch(4.5), after = await Pitch(5.8);
+                Check(Math.Abs(before1 - 440) < 15 && Math.Abs(during - 1000) < 30 && Math.Abs(late - 1000) < 30 && Math.Abs(after - 440) < 15, $"a new take replaces the old voice and nothing else ({before1}, {during}, {late}, {after} Hz)");
+                var info2 = await FFmpeg.ProbeAsync(result);
+                Check(Math.Abs(info2.Duration.TotalSeconds - 6 - length.TotalSeconds) < 0.15, $"the picture waits for a longer take ({info2.Duration.TotalSeconds:0.00} s)");
+                await using (var player = new PreviewPlayer(voice, file))
+                {
+                    string? failed = null; player.Failed += m => failed = m;
+                    await player.SeekAsync(TimeSpan.FromSeconds(3)); player.Play(); await Task.Delay(1500); await player.PauseAsync();
+                    Check(failed is null && player.Position.TotalSeconds is > 3.2 and < 4.4, $"a new take plays from its middle (reached {player.Position.TotalSeconds:0.00} s)");
+                }
+                if (mic is not null)
+                {
+                    var spoken = Path.Combine(store.FolderOf(voice.Id), "voice-mic.wav");
+                    var one = await VoiceRecorder.StartAsync(mic, spoken);
+                    await Task.Delay(1500); var level = one.Level; var heard = await one.StopAsync();
+                    Check(level > 0.05 && heard.TotalSeconds is > 1.3 and < 2.6, $"a take is recorded from the microphone ({heard.TotalSeconds:0.00} s)");
+                }
+                var kept = voice with { Events = [] };
+                store.DeleteUnusedTakes(voice); Check(File.Exists(take), "a take in use is kept");
+                store.DeleteUnusedTakes(kept); Check(!File.Exists(take), "takes nobody uses are deleted");
+                store.Delete(voice.Id);
+            }
+
             // A power cut: the files as they are in the middle of a recording, without any of the normal ending.
             await recorder.StartAsync(new RecordingOptions(sources.First(x => x.Kind == SourceKind.Monitor)) { Microphone = mic });
             await Task.Delay(4000);
@@ -180,13 +222,14 @@ public static class SelfTest
             await Transcriber.DownloadAsync(model);
             Check(model.IsHere, "the speech model downloads and is verified");
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            var captions = await Transcriber.TranscribeAsync(video, 0, model, "en");
+            var captions = await Transcriber.TranscribeAsync(video, 0, model, "en", new WordList("fellow americans = Fellow Citizens\ncountry = COUNTRY"));
             Say($"      {captions.Count} captions in {clock.Elapsed.TotalSeconds:0.0} s");
             foreach (var c in captions) Say($"      {c.Start.TotalSeconds:0.00}-{c.End.TotalSeconds:0.00} {c.Text}");
             var p = await Recorder.DescribeRecordingAsync(new RecordingProject { Title = "Speech" }, video);
             p = p with { Events = [.. captions, new MarkerEvent { Start = TimeSpan.Zero, Label = "Opening" }] };
             var said = Captions.Said(p, TimeSpan.Zero, p.Duration).ToLowerInvariant();
             Check(said.Contains("ask not") && said.Contains("your country can do for you"), "the words are right");
+            Check(captions.Any(c => c.Text.Contains("Fellow Citizens")) && captions.Any(c => c.Text.Contains("COUNTRY")), "the word list corrects the text");
             Check(captions[0].Start.TotalSeconds < 1.5 && captions[^1].End.TotalSeconds is > 9 and < 11.5, "the times span the speech");
             var last = captions[^1];
             var cut = Timeline.RemoveRange(p, last.Start, last.End);

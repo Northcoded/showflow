@@ -9,7 +9,7 @@ namespace Showflow.App;
 /// <summary>The spoken words as a list: click a time to go there, correct the text, or cut a sentence out of the video.</summary>
 internal sealed class TranscriptView : UserControl
 {
-    private sealed record Row(Guid Id, TimeSpan Start, TimeSpan End, bool Removed);
+    private sealed record Row(Guid Id, TimeSpan Start, TimeSpan End, bool Removed, bool Retaken);
     private readonly EditHistory _edit;
     private readonly ListBox _list = new() { Background = Brushes.Transparent, Padding = new Thickness(0) };
     private readonly StackPanel _empty;
@@ -17,6 +17,7 @@ internal sealed class TranscriptView : UserControl
     private int _current = -1;
     public event Action<TimeSpan>? Go;
     public event Action? TranscribeRequested;
+    public event Action<Guid>? RetakeRequested;
 
     public TranscriptView(EditHistory edit)
     {
@@ -32,7 +33,8 @@ internal sealed class TranscriptView : UserControl
     public void Refresh()
     {
         var p = _edit.Current;
-        var rows = Captions.Of(p).Select(c => new Row(c.Id, c.Start, c.End, Timeline.IsRemoved(p, c.Start + c.Duration / 2))).ToList();
+        var rows = Captions.Of(p).Select(c => new Row(c.Id, c.Start, c.End, Timeline.IsRemoved(p, c.Start + c.Duration / 2),
+            p.Events.OfType<VoiceoverEvent>().Any(v => c.Start + c.Duration / 2 is var mid && v.IsActiveAt(mid)))).ToList();
         _empty.IsVisible = rows.Count == 0; _list.IsVisible = rows.Count > 0;
         if (rows.SequenceEqual(_rows)) return;
         _rows = rows; _list.ItemsSource = rows;
@@ -59,7 +61,11 @@ internal sealed class TranscriptView : UserControl
         {
             if (_edit.Current.Events.FirstOrDefault(e => e.Id == r.Id) is CaptionEvent c && box.Text != c.Text) _edit.ReplaceEvent(c with { Text = box.Text ?? "" }, "caption" + c.Id);
         };
-        var top = new DockPanel(); DockPanel.SetDock(cut, Dock.Right); top.Children.Add(cut); top.Children.Add(go); go.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+        var retake = new Button { Content = r.Retaken ? "Re-recorded" : "Re-record", FontSize = 11, Padding = new Thickness(6, 2), Margin = new Thickness(0, 0, 4, 0), IsEnabled = !r.Removed };
+        ToolTip.SetTip(retake, "Say this sentence again; the new take replaces the original voice");
+        retake.Click += (_, _) => RetakeRequested?.Invoke(r.Id);
+        if (r.Retaken) retake.Classes.Add("primary");
+        var top = new DockPanel(); DockPanel.SetDock(cut, Dock.Right); DockPanel.SetDock(retake, Dock.Right); top.Children.Add(cut); top.Children.Add(retake); top.Children.Add(go); go.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         return new StackPanel { Spacing = 2, Children = { top, box } };
     }
 }

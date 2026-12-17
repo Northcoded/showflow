@@ -60,7 +60,7 @@ public sealed class LocalProjectStore
         if (version > RecordingProject.CurrentSchema)
             throw new NotSupportedException("This project was made by a newer version of Showflow.");
         if (version < 2) node.Remove("MicrophoneRecording"); // 1 -> 2: audio became tracks inside the recording file
-        // 2 -> 3: captions were added. Nothing to change, but older versions must not open and then lose them.
+        // 2 -> 3: captions, 3 -> 4: voiceovers. Nothing to change, but older versions must not open and then lose them.
         node["SchemaVersion"] = RecordingProject.CurrentSchema;
         return node.Deserialize<RecordingProject>(JsonOptions) ?? throw new JsonException("Empty project.");
     }
@@ -96,8 +96,19 @@ public sealed class LocalProjectStore
         return copy;
     }
 
-    private IEnumerable<string> MediaFiles(RecordingProject p) => new[] { p.ScreenRecording, p.CursorTrack }
-        .OfType<string>().Select(n => Path.GetFileName(n)!).Where(n => File.Exists(Path.Combine(FolderOf(p.Id), n)));
+    private static IEnumerable<string> Files(RecordingProject p) => new[] { p.ScreenRecording, p.CursorTrack }.Concat(p.Events.OfType<VoiceoverEvent>().Select(v => v.File))
+        .OfType<string>().Select(n => Path.GetFileName(n)!).Where(n => n.Length > 0).Distinct();
+
+    /// <summary>Deletes takes that no voiceover uses any more. Only for a project that is being closed: undo may still want them.</summary>
+    public void DeleteUnusedTakes(RecordingProject p)
+    {
+        var used = Files(p).ToHashSet();
+        if (Directory.Exists(FolderOf(p.Id)))
+            foreach (var f in Directory.GetFiles(FolderOf(p.Id), "voice-*.wav").Where(f => !used.Contains(Path.GetFileName(f))))
+                try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private IEnumerable<string> MediaFiles(RecordingProject p) => Files(p).Where(n => File.Exists(Path.Combine(FolderOf(p.Id), n)));
 
     /// <summary>Writes everything needed to continue on another computer into one .showflow file (a zip).</summary>
     public async Task ExportPackageAsync(RecordingProject p, string destination, CancellationToken ct = default)
@@ -131,7 +142,7 @@ public sealed class LocalProjectStore
         try
         {
             // Only the files the project names, and only by plain name: a package cannot write anywhere else.
-            foreach (var name in new[] { p.ScreenRecording, p.CursorTrack }.OfType<string>().Select(n => Path.GetFileName(n)))
+            foreach (var name in Files(p))
             {
                 var media = zip.GetEntry(name) ?? throw new InvalidDataException($"The package is missing {name}.");
                 await using var from = media.Open();

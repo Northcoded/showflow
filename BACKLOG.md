@@ -77,7 +77,12 @@ Boxes, circles, arrows, text, numbered steps, spotlight, blur, pixelate, privacy
 
 ## 5. Voiceover
 
-Volume, mute, noise reduction, loudness, sound shift: **partial** (written, not judged by ear). Pending: re-recording a sentence, fades.
+| Feature | State |
+|---|---|
+| Re-record one sentence from the transcript; computer sound carries on underneath | Tested on Linux; the Windows microphone path is the one recording uses, but has not been tried for takes |
+| Trims silence, matches the loudness of the original, slows the picture when a take is longer | Trimming and timing tested; loudness not judged by ear |
+| Volume, mute, noise reduction, loudness, sound shift | Partial: written, not judged by ear |
+| Watching the picture while re-recording; fades; several takes to choose from | Pending |
 
 ## 6. Export
 
@@ -92,14 +97,15 @@ Markdown and HTML guide with a screenshot per marker, and your notes or what you
 | Feature | State |
 |---|---|
 | Speech to text on this computer (Whisper), four model sizes, nine language choices | Tested in English with the smallest model, on both packages. Other languages and sizes not yet judged |
-| Custom words, so that names like "Zoho Deluge" are spelled right | Pending |
+| Word list for product and client names, with "heard = correct" fixes. The project's client name is added by itself | Tested |
+| Download, choose and delete models on the main screen | Tested by hand; the download itself runs in the release check |
 | Graphics card speed-up | Pending. Runs on the processor |
 | Through Ollama: chapter titles, summaries, tidied guide text | Pending |
 | Finding sensitive information to mask | Pending |
 
 ## 9. Project files
 
-`.showflow` package, versioned format, migration from 0.0.1: **tested**. Captions are part of the project. Screenshots inside the package: **pending**.
+`.showflow` package, versioned format, migration from 0.0.1: **tested**. Captions and new takes are part of the project. Screenshots inside the package: **pending**.
 
 ## 10. Consulting
 

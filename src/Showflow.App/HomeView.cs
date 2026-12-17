@@ -33,6 +33,8 @@ internal sealed class HomeView : UserControl
                     ? "Your desktop asks which screen or window to share. Wayland keeps mouse clicks private from other applications, so add zooms by hand or use markers."
                     : "Mouse clicks are noted so that Showflow can suggest zooms. The keyboard is never read.", 12, color: Ui.Dim))
         };
+        // Scrolls on small windows, so that the speech models are always reachable.
+        var left = new ScrollViewer { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, Content = new StackPanel { Spacing = 14, Width = 372, Children = { setup, new SpeechPanel() } } };
         var library = new DockPanel();
         var top = Ui.Column(Ui.Row(Ui.Text("Recordings", 20, true), Ui.Button("Import a video…", ImportVideoAsync), Ui.Button("Open a .showflow file…", OpenPackageAsync)), _status);
         DockPanel.SetDock(top, Dock.Top);
@@ -40,7 +42,7 @@ internal sealed class HomeView : UserControl
         library.Children.Add(new ScrollViewer { Content = _list, Margin = new Thickness(0, 12, 0, 0) });
         var grid = new Grid { ColumnDefinitions = new("Auto,*"), ColumnSpacing = 28, Margin = new Thickness(28) };
         Grid.SetColumn(library, 1);
-        grid.Children.Add(setup); grid.Children.Add(library);
+        grid.Children.Add(left); grid.Children.Add(library);
         Content = grid;
         AttachedToVisualTree += async (_, _) => { if (_source.ItemCount == 0) await RefreshDevicesAsync(); };
     }

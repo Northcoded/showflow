@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -8,7 +9,7 @@ using Whisper.net.LibraryLoader;
 
 namespace Showflow.Media;
 
-public sealed record SpeechModel(string File, string Name, int Megabytes)
+public sealed record SpeechModel(string File, string Name, int Megabytes, string About)
 {
     public override string ToString() => $"{Name} ({Megabytes} MB{(IsHere ? ", ready" : " to download once")})";
     public string Location => Path.Combine(Transcriber.ModelFolder, File);
@@ -23,17 +24,37 @@ public static class Transcriber
 {
     public static readonly SpeechModel[] Models =
     [
-        new("ggml-tiny.bin", "Fastest", 75), new("ggml-base.bin", "Fast", 142), new("ggml-small.bin", "Accurate", 466), new("ggml-large-v3-turbo-q5_0.bin", "Most accurate", 548)
+        new("ggml-tiny.bin", "Fastest", 75, "Rough drafts"), new("ggml-base.bin", "Fast", 142, "Clear speech"), new("ggml-small.bin", "Accurate", 466, "Everyday use"), new("ggml-large-v3-turbo-q5_0.bin", "Most accurate", 548, "Names and accents; slowest")
     ];
     public static readonly (string Code, string Name)[] Languages =
         [("en", "English"), ("fr", "French"), ("es", "Spanish"), ("de", "German"), ("it", "Italian"), ("pt", "Portuguese"), ("nl", "Dutch"), ("hi", "Hindi"), ("auto", "Detect it")];
     public static string ModelFolder => Environment.GetEnvironmentVariable("SHOWFLOW_MODELS") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Showflow", "models");
 
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> Busy = new();
+
+    /// <summary>Downloads a model unless it is here. Two requests for the same one share a single download.</summary>
     public static async Task DownloadAsync(SpeechModel model, IProgress<double>? progress = null, CancellationToken ct = default)
     {
-        if (model.IsHere) return;
+        var gate = Busy.GetOrAdd(model.File, _ => new(1, 1));
+        await gate.WaitAsync(ct);
+        try { if (!model.IsHere) await FetchAsync(model, progress, ct); } finally { gate.Release(); }
+    }
+
+    public static void Delete(SpeechModel model) => File.Delete(model.Location);
+
+    /// <summary>Removes what is left of downloads that were cut off by closing Showflow.</summary>
+    public static void CleanUp()
+    {
+        if (!Directory.Exists(ModelFolder)) return;
+        foreach (var f in Directory.GetFiles(ModelFolder, "*.part").Where(f => File.GetLastWriteTimeUtc(f) < DateTime.UtcNow.AddHours(-1)))
+            try { File.Delete(f); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static async Task FetchAsync(SpeechModel model, IProgress<double>? progress, CancellationToken ct)
+    {
         Directory.CreateDirectory(ModelFolder);
+        if (new DriveInfo(Path.GetFullPath(ModelFolder)).AvailableFreeSpace < ((long)model.Megabytes + 200) << 20) throw new MediaException($"There is not enough free disk space for this {model.Megabytes} MB model.");
         var part = model.Location + "." + Guid.NewGuid().ToString("N")[..8] + ".part";
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
         try
@@ -79,7 +100,7 @@ public static class Transcriber
     private sealed record Line(double? Progress = null, List<SpokenWord>? Words = null, string? Error = null);
 
     /// <summary>Listens to one sound track and returns captions in recording time.</summary>
-    public static async Task<List<CaptionEvent>> TranscribeAsync(string file, int audioStream, SpeechModel model, string language, IProgress<double>? progress = null, CancellationToken ct = default)
+    public static async Task<List<CaptionEvent>> TranscribeAsync(string file, int audioStream, SpeechModel model, string language, WordList? known = null, IProgress<double>? progress = null, CancellationToken ct = default)
     {
         var work = Directory.CreateTempSubdirectory("showflow-speech-");
         try
@@ -89,7 +110,7 @@ public static class Transcriber
             var self = Environment.ProcessPath ?? throw new MediaException("Showflow could not start its speech helper.");
             var info = new ProcessStartInfo(self) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             if (Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) info.ArgumentList.Add(System.Reflection.Assembly.GetEntryAssembly()!.Location);
-            foreach (var a in new[] { "--transcribe", model.Location, sound, language }) info.ArgumentList.Add(a);
+            foreach (var a in new[] { "--transcribe", model.Location, sound, language, known?.Prompt ?? "" }) info.ArgumentList.Add(a);
             using var child = Process.Start(info) ?? throw new MediaException("Showflow could not start its speech helper.");
             await using var kill = ct.Register(() => FFmpeg.Kill(child));
             var errors = child.StandardError.ReadToEndAsync(CancellationToken.None);
@@ -108,7 +129,7 @@ public static class Transcriber
             if (child.ExitCode != 0 || !finished) throw new MediaException("Speech recognition stopped unexpectedly. A smaller model may work. " + FFmpeg.Summary(await errors));
             // Whisper tends to invent a "Thank you." in silence, so words must come with sound.
             var peaks = await MediaAnalysis.WaveformAsync(file, audioStream, ct);
-            return Captions.FromWords(words).Where(c => Loudest(peaks, c) > 0.008).ToList();
+            return Captions.FromWords(words).Where(c => Loudest(peaks, c) > 0.008).Select(c => known is null ? c : c with { Text = known.Correct(c.Text) }).ToList();
         }
         finally { try { work.Delete(true); } catch (IOException) { } }
     }
@@ -119,8 +140,8 @@ public static class Transcriber
         return max;
     }
 
-    /// <summary>The second process: "Showflow --transcribe MODEL SOUND LANGUAGE". Writes one JSON object per line.</summary>
-    public static async Task<int> RunHelperAsync(string model, string sound, string language)
+    /// <summary>The second process: "Showflow --transcribe MODEL SOUND LANGUAGE PROMPT". Writes one JSON object per line.</summary>
+    public static async Task<int> RunHelperAsync(string model, string sound, string language, string prompt)
     {
         using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
         void Send(Line l) { lock (output) output.WriteLine(JsonSerializer.Serialize(l)); }
@@ -137,6 +158,7 @@ public static class Transcriber
             using var factory = WhisperFactory.FromPath(model);
             var builder = factory.CreateBuilder().WithThreads(Math.Clamp(Environment.ProcessorCount - 1, 1, 8)).WithTokenTimestamps().WithProgressHandler(p => Send(new(Progress: Math.Min(0.99, p / 100.0))));
             builder = language == "auto" ? builder.WithLanguageDetection() : builder.WithLanguage(language);
+            if (prompt.Length > 0) builder = builder.WithPrompt(prompt);
             await using var whisper = builder.Build();
             await foreach (var s in whisper.ProcessAsync(samples)) Send(new(Words: Words(s)));
             Send(new(Progress: 1));

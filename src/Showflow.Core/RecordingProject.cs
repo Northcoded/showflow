@@ -9,7 +9,7 @@ namespace Showflow.Core;
 /// </summary>
 public sealed record RecordingProject
 {
-    public const int CurrentSchema = 3;
+    public const int CurrentSchema = 4;
     public int SchemaVersion { get; init; } = CurrentSchema;
     public Guid Id { get; init; } = Guid.NewGuid();
     public string Title { get; init; } = "Untitled recording";
@@ -79,6 +79,7 @@ public sealed record ExportSettings
 [JsonDerivedType(typeof(AnnotationEvent), "annotation")]
 [JsonDerivedType(typeof(ClickEvent), "click")]
 [JsonDerivedType(typeof(CaptionEvent), "caption")]
+[JsonDerivedType(typeof(VoiceoverEvent), "voiceover")]
 public abstract record EditorEvent
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -112,6 +113,19 @@ public sealed record ZoomEvent : EditorEvent
 public sealed record CaptionEvent : EditorEvent
 {
     public string Text { get; init; } = "";
+}
+
+/// <summary>
+/// A sentence spoken again. The original voice is silent for this stretch of the recording, and the new take
+/// plays from its start at natural speed.
+/// </summary>
+public sealed record VoiceoverEvent : EditorEvent
+{
+    public string File { get; init; } = "";
+    public TimeSpan TakeLength { get; init; }
+    public double Volume { get; init; } = 1;
+    /// <summary>The picture was slowed down here to give a longer take enough time.</summary>
+    public bool SlowedPicture { get; init; }
 }
 
 public sealed record ClickEvent : EditorEvent

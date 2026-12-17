@@ -58,6 +58,13 @@ public static class Timeline
         var q = Split(Split(p, from), to);
         return q with { Clips = ClipsOf(q).Select(c => c.Start + c.Length / 2 is var mid && mid >= from && mid < to ? c with { Removed = false } : c).ToList() };
     }
+    /// <summary>Plays a stretch of the recording faster or slower.</summary>
+    public static RecordingProject SetSpeed(RecordingProject p, TimeSpan from, TimeSpan to, double speed)
+    {
+        if (to <= from) return p;
+        var q = Split(Split(p, from), to);
+        return q with { Clips = ClipsOf(q).Select(c => c.Start + c.Length / 2 is var mid && mid >= from && mid < to ? c with { Speed = Math.Clamp(speed, 0.25, 8) } : c).ToList() };
+    }
     public static RecordingProject TrimStart(RecordingProject p, TimeSpan t) => RemoveRange(p, TimeSpan.Zero, t);
     public static RecordingProject TrimEnd(RecordingProject p, TimeSpan t) => RemoveRange(p, t, p.Duration);
 

@@ -8,7 +8,9 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Showflow.Core;
 using Showflow.Media;
+using Showflow.Media.Capture;
 using Showflow.Media.Playback;
+using Showflow.Storage;
 
 namespace Showflow.App;
 
@@ -56,6 +58,7 @@ internal sealed class EditorView : UserControl
         _details = Ui.Button("Details", () => ShowSide(false)); _words = Ui.Button("Transcript", () => ShowSide(true), "Read, correct and cut the video by its words");
         _transcript.Go += t => _ = SeekAsync(t);
         _transcript.TranscribeRequested += () => _ = Ui.Guard(_transcript, TranscribeAsync);
+        _transcript.RetakeRequested += id => _ = Ui.Guard(_transcript, () => RetakeAsync(id));
         Content = Build(p);
         ShowSide(false);
 
@@ -135,22 +138,47 @@ internal sealed class EditorView : UserControl
         await _player.PauseAsync();
         var p = _edit.Current;
         if (p.AudioTracks.Count == 0) throw new InvalidOperationException("This recording has no sound to transcribe.");
-        var models = Transcriber.Models; var ready = models.LastOrDefault(m => m.IsHere) ?? models[1];
+        var models = Transcriber.Models; var ready = SpeechPanel.Preferred(); var settings = AppSettings.Current;
         var model = Ui.Choice(models, ready);
-        var language = Ui.Choice(Transcriber.Languages.Select(l => l.Name), "English");
+        var language = Ui.Choice(Transcriber.Languages.Select(l => l.Name), Transcriber.Languages.FirstOrDefault(l => l.Code == settings.Language, Transcriber.Languages[0]).Name);
         var track = Ui.Choice(p.AudioTracks.Select(t => t.Name), (p.AudioTracks.FirstOrDefault(t => t.Kind == AudioKind.Microphone) ?? p.AudioTracks[0]).Name);
         if (!await Choose("Transcribe speech", "Transcribe", Ui.Labeled("Listen to", track), Ui.Labeled("Language", language), Ui.Labeled("Model", model),
+                Ui.Button("Word list…", () => WordListDialog.ShowAsync(this), "Names and terms that should be spelled right"),
                 Ui.Text("This happens on your computer; the recording is never uploaded. The model is downloaded once from huggingface.co and then works offline." +
                     (Captions.Of(p).Any() ? " The current captions will be replaced; undo brings them back." : ""), 12, color: Ui.Dim))) return;
         var chosen = (SpeechModel)model.SelectedItem!; var stream = p.AudioTracks[Math.Max(0, track.SelectedIndex)].StreamIndex;
         var code = Transcriber.Languages[Math.Max(0, language.SelectedIndex)].Code;
+        AppSettings.Change(s => s with { Language = code });
         if (!chosen.IsHere) await Dialogs.Progress(this, "Downloading the speech model", (progress, ct) => Transcriber.DownloadAsync(chosen, progress, ct));
         List<CaptionEvent> found = [];
-        await Dialogs.Progress(this, "Transcribing", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, stream, chosen, code, progress, ct));
+        await Dialogs.Progress(this, "Transcribing", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, stream, chosen, code, new WordList(AppSettings.Current.Words, p.Client), progress, ct));
         if (found.Count == 0) throw new InvalidOperationException("No speech was found in that track.");
-        _edit.Apply(_edit.Current with { Events = [.. _edit.Current.Events.Where(e => e is not CaptionEvent), .. found] });
+        _edit.Apply(_edit.Current with { Events = [.. _edit.Current.Events.Where(e => e is not CaptionEvent), .. KeepRetakenWords(_edit.Current, found)] });
         _status.Text = $"{found.Count} captions";
         ShowSide(true);
+    }
+
+    /// <summary>Transcribing hears the original voice, so sentences that were spoken again keep their own words.</summary>
+    private static IEnumerable<CaptionEvent> KeepRetakenWords(RecordingProject p, List<CaptionEvent> found)
+    {
+        var takes = p.Events.OfType<VoiceoverEvent>().ToList();
+        bool Retaken(CaptionEvent c) => takes.Any(v => v.IsActiveAt(c.Start + c.Duration / 2));
+        return found.Where(c => !Retaken(c)).Concat(p.Events.OfType<CaptionEvent>().Where(Retaken));
+    }
+
+    private async Task RetakeAsync(Guid id)
+    {
+        await _player.PauseAsync();
+        if (_edit.Current.Events.FirstOrDefault(e => e.Id == id) is not CaptionEvent c) return;
+        var folder = _main.Store.FolderOf(_edit.Current.Id); var name = $"voice-{Guid.NewGuid():N}.wav"; var file = Path.Combine(folder, name);
+        var clean = _edit.Current.Events.OfType<VoiceoverEvent>().Where(v => v.Start < c.End && c.Start < v.End).Aggregate(_edit.Current, (p, v) => Voiceovers.Remove(p, v.Id));
+        if (await RetakeDialog.ShowAsync(_main, file, c.Text, Timeline.ToOutput(clean, c.End) - Timeline.ToOutput(clean, c.Start)) is not var (length, text)) return;
+        var track = _edit.Current.AudioTracks.FirstOrDefault(t => t.Kind == AudioKind.Microphone) ?? _edit.Current.AudioTracks.FirstOrDefault(t => t.Kind != AudioKind.System);
+        var volume = track is not null && _waves.TryGetValue(track.StreamIndex, out var peaks) ? await VoiceRecorder.MatchVolumeAsync(file, peaks, c.Start, c.End) * track.Volume : 1;
+        var p = Voiceovers.Add(_edit.Current, new VoiceoverEvent { Start = c.Start, Duration = c.Duration, File = name, TakeLength = length, Volume = Math.Round(volume, 2) });
+        _edit.Apply(p with { Events = p.Events.Select(e => e.Id == id ? c with { Text = text } : e).ToList() });
+        _status.Text = "The new take is in. Undo brings the original back.";
+        await SeekAsync(c.Start);
     }
 
     private IReadOnlyList<CursorSample>? LoadCursor(RecordingProject p)
@@ -281,7 +309,7 @@ internal sealed class EditorView : UserControl
     }
     private void DeleteSelected()
     {
-        if (_video.Selected is { } id) _edit.RemoveEvent(id);
+        if (_video.Selected is { } id) { if (_edit.Current.Events.Any(e => e.Id == id && e is VoiceoverEvent)) _edit.Apply(Voiceovers.Remove(_edit.Current, id)); else _edit.RemoveEvent(id); }
         else if (_timeline.SelectedClip is { } i) _edit.Apply(Timeline.Update(_edit.Current, i, c => c with { Removed = !c.Removed }));
     }
 
@@ -331,7 +359,14 @@ internal sealed class EditorView : UserControl
         if (e is not null)
         {
             var id = e.Id;
-            items.Add(Ui.Text(e switch { AnnotationEvent a => a.Shape == AnnotationShape.Rectangle ? "Box" : a.Shape.ToString(), ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", _ => "Item" }, 17, true));
+            items.Add(Ui.Text(e switch { AnnotationEvent a => a.Shape == AnnotationShape.Rectangle ? "Box" : a.Shape.ToString(), ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", _ => "Item" }, 17, true));
+            if (e is VoiceoverEvent take)
+            {
+                items.Add(Ui.Text($"{take.TakeLength.TotalSeconds:0.0} s of new speech at {TimeText.Format(take.Start)}." + (take.SlowedPicture ? " The picture is slowed down here to fit it." : ""), 12, color: Ui.Dim));
+                items.Add(Ui.Slider("Volume", take.Volume * 100, 0, 400, v => $"{v:0}%", v => Change<VoiceoverEvent>(take.Id, x => x with { Volume = Math.Round(v) / 100 }, "take")));
+                items.Add(Ui.Button("Go back to the original voice", DeleteSelected, "Delete key"));
+                return;
+            }
             items.Add(Ui.Labeled(e is MarkerEvent ? "Time" : "Appears at", Ui.Field(TimeText.Format(e.Start), s =>
             {
                 if (!TimeText.TryParse(s, out var t) || t >= p.Duration) return false;
@@ -383,6 +418,7 @@ internal sealed class EditorView : UserControl
             case CaptionEvent c:
                 var words = new TextBox { Text = c.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80 }; words.TextChanged += (_, _) => { if (words.Text != c.Text) Change<CaptionEvent>(c.Id, x => x with { Text = words.Text ?? "" }, "caption"); };
                 items.Add(Ui.Labeled("Words", words));
+                items.Add(Ui.Button("Re-record this sentence…", () => RetakeAsync(c.Id), "The new take replaces the original voice"));
                 items.Add(Ui.Button("Cut this sentence", () => _edit.Apply(Timeline.RemoveRange(_edit.Current, c.Start, c.End)), "Removes it from the finished video"));
                 break;
         }
@@ -436,6 +472,7 @@ internal sealed class EditorView : UserControl
         if (_unsaved) throw new IOException(_status.Text);
         _closed.Cancel();
         await _player.DisposeAsync();
+        _main.Store.DeleteUnusedTakes(_edit.Current);
     }
 
     private static string FileName(string s) => string.Concat(s.Select(c => Path.GetInvalidFileNameChars().Contains(c) || c is ':' or '/' or '\\' ? '-' : c)).Trim();

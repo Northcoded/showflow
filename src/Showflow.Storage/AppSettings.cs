@@ -1,0 +1,33 @@
+using System.Text.Json;
+
+namespace Showflow.Storage;
+
+/// <summary>Choices that belong to this computer rather than to one project.</summary>
+public sealed record AppSettings
+{
+    public string? SpeechModel { get; init; }
+    public string Language { get; init; } = "en";
+    public string Words { get; init; } = "";
+    public string? Microphone { get; init; }
+
+    private static string Location => Environment.GetEnvironmentVariable("SHOWFLOW_SETTINGS") ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Showflow", "settings.json");
+    private static AppSettings? _current;
+    public static AppSettings Current => _current ??= Load();
+
+    private static AppSettings Load()
+    {
+        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Location)) ?? new(); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+    }
+    public static void Change(Func<AppSettings, AppSettings> change)
+    {
+        var next = change(Current);
+        if (next == _current) return;
+        _current = next;
+        Directory.CreateDirectory(Path.GetDirectoryName(Location)!);
+        var temp = Location + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(next, new JsonSerializerOptions { WriteIndented = true }));
+        File.Move(temp, Location, overwrite: true);
+    }
+}

@@ -82,11 +82,15 @@ public static class Exporter
         }
         var metadata = Path.Combine(work, "chapters.txt");
         await File.WriteAllTextAsync(metadata, ChapterMetadata(p, TimeSpan.FromSeconds(sections.Sum(x => x.Frames) / fps)), new UTF8Encoding(false), ct);
-        args.AddRange(["-i", source, "-f", "ffmetadata", "-i", metadata, "-map", "0:v:0", "-map_metadata", "2", "-map_chapters", "2"]);
+        args.AddRange(["-i", source, "-f", "ffmetadata", "-i", metadata]);
+        var takes = AudioFilters.Takes(p, source);
+        foreach (var t in takes) args.AddRange(["-i", AudioFilters.TakePath(source, t.Take)]);
+        args.AddRange(["-map", "0:v:0", "-map_metadata", "2", "-map_chapters", "2"]);
 
-        if (AudioFilters.Mix(p, 1, "mix") is { } mix)
+        var mix = AudioFilters.Mix(p, 1, "mix");
+        if (mix is not null || takes.Count > 0)
         {
-            var graph = new StringBuilder(mix);
+            var graph = new StringBuilder(mix ?? $"anullsrc=r=48000:cl=stereo,atrim=0:{N(p.Duration)}[mix]");
             graph.Append(";[mix]asplit=").Append(sections.Count).Append(string.Concat(sections.Select((_, i) => $"[s{i}]")));
             for (var i = 0; i < sections.Count; i++)
             {
@@ -94,7 +98,8 @@ public static class Exporter
                 var length = N(sections[i].Frames / fps);
                 graph.Append($";[s{i}]atrim={N(c.Start)}:{N(c.End)},asetpts=PTS-STARTPTS,{AudioFilters.Tempo(c.Speed)},apad=whole_dur={length},atrim=0:{length},asetpts=PTS-STARTPTS[c{i}]");
             }
-            graph.Append(';').Append(string.Concat(sections.Select((_, i) => $"[c{i}]"))).Append($"concat=n={sections.Count}:v=0:a=1[out]");
+            graph.Append(';').Append(string.Concat(sections.Select((_, i) => $"[c{i}]"))).Append($"concat=n={sections.Count}:v=0:a=1[{(takes.Count > 0 ? "cut" : "out")}]");
+            if (takes.Count > 0) graph.Append(';').Append(AudioFilters.Overlay(takes, "cut", 3, TimeSpan.Zero, "out"));
             if (graph.Length < 16000) args.AddRange(["-filter_complex", graph.ToString()]);
             else // too long for a Windows command line
             {

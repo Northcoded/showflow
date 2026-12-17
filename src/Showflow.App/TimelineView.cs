@@ -90,7 +90,9 @@ internal sealed class TimelineView : Control
         var video = Ruler + Markers;
         var captionTop = video + Video + Gap + p.AudioTracks.Count * (Sound + Gap);
         var hasCaptions = p.Events.Any(e => e is CaptionEvent); // the row only takes space when it is used
-        var zoomTop = captionTop + (hasCaptions ? Row + Gap : 0);
+        var voiceTop = captionTop + (hasCaptions ? Row + Gap : 0);
+        var zoomTop = voiceTop + (p.Events.Any(e => e is VoiceoverEvent) ? Row + Gap : 0);
+        foreach (var e in p.Events.OfType<VoiceoverEvent>()) items.Add(new(e, Box(e, voiceTop, 0)));
         Rect Box(EditorEvent e, double top, int lane) => new(X(e.Start), top + lane * Row, Math.Max(6, e.Duration.TotalSeconds * Scale), Row - 3);
         foreach (var e in p.Events.OfType<CaptionEvent>()) items.Add(new(e, Box(e, captionTop, 0)));
         var zoomLanes = Lanes(p.Events.OfType<ZoomEvent>(), out var zooms);
@@ -112,7 +114,7 @@ internal sealed class TimelineView : Control
         var (items, video, captionTop, zoomTop, noteTop, bottom) = Arrange();
         c.FillRectangle(Back, new Rect(Bounds.Size));
         void Name(string s, double y) => c.DrawText(Write(s, 11, Ui.Dim), new Point(10, y));
-        Name("Markers", Ruler + 2); Name("Video", video + 14); Name("Zoom", zoomTop + 3); Name("Markup", noteTop + 3); if (zoomTop > captionTop) Name("Captions", captionTop + 3);
+        Name("Markers", Ruler + 2); Name("Video", video + 14); Name("Zoom", zoomTop + 3); Name("Markup", noteTop + 3); if (p.Events.Any(e => e is CaptionEvent)) Name("Captions", captionTop + 3); if (p.Events.Any(e => e is VoiceoverEvent)) Name("New takes", zoomTop - Row - Gap + 3);
         for (var i = 0; i < p.AudioTracks.Count; i++) Name(p.AudioTracks[i].Name is { Length: > 13 } n ? n[..12] + "…" : p.AudioTracks[i].Name, video + Video + Gap + i * (Sound + Gap) + 9);
 
         using var clip = c.PushClip(new Rect(Label - 7, 0, Math.Max(0, width - Label + 7), Math.Max(bottom, Bounds.Height)));
@@ -166,9 +168,9 @@ internal sealed class TimelineView : Control
                 c.DrawGeometry(MarkerBrush, outline, g);
                 continue;
             }
-            var brush = e is AnnotationEvent a && Color.TryParse(a.Color, out var col) ? new SolidColorBrush(col, 0.75) : e is CaptionEvent k2 ? (Timeline.IsRemoved(p, k2.Start + k2.Duration / 2) ? Lane : CaptionBrush) : ZoomBrush;
+            var brush = e is AnnotationEvent a && Color.TryParse(a.Color, out var col) ? new SolidColorBrush(col, 0.75) : e is VoiceoverEvent ? Wave : e is CaptionEvent k2 ? (Timeline.IsRemoved(p, k2.Start + k2.Duration / 2) ? Lane : CaptionBrush) : ZoomBrush;
             c.DrawRectangle(brush, outline, b, 3, 3);
-            var text = e is AnnotationEvent n ? n.Shape + (n.Text is { Length: > 0 } ? ": " + n.Text.ReplaceLineEndings(" ") : "") : e is ZoomEvent z ? $"{z.Scale:0.0}×{(z.Automatic ? " auto" : "")}" : e is CaptionEvent said ? said.Text.ReplaceLineEndings(" ") : "";
+            var text = e is AnnotationEvent n ? n.Shape + (n.Text is { Length: > 0 } ? ": " + n.Text.ReplaceLineEndings(" ") : "") : e is ZoomEvent z ? $"{z.Scale:0.0}×{(z.Automatic ? " auto" : "")}" : e is VoiceoverEvent ? "New take" : e is CaptionEvent said ? said.Text.ReplaceLineEndings(" ") : "";
             if (b.Width > 30) using (c.PushClip(b.Deflate(2))) c.DrawText(Write(text, 11, Brushes.White), new Point(b.X + 6, b.Y + 3));
         }
         var px = X(Position);
@@ -188,6 +190,7 @@ internal sealed class TimelineView : Control
         if (hit is not null)
         {
             SelectionRequested?.Invoke(hit.Event.Id, null);
+            if (hit.Event is VoiceoverEvent) return; // stays with the sentence it replaces
             _dragged = hit.Event; _dragAt = at.X;
             var edge = Math.Min(7, hit.Box.Width / 3);
             _drag = hit.Event is MarkerEvent ? Drag.Move : at.X < hit.Box.X + edge ? Drag.Left : at.X > hit.Box.Right - edge ? Drag.Right : Drag.Move;
@@ -206,7 +209,7 @@ internal sealed class TimelineView : Control
         if (_drag == Drag.None || _dragged is not { } e)
         {
             var over = Arrange().Items.LastOrDefault(i => i.Box.Inflate(new Thickness(3, 0)).Contains(at));
-            var edge = over is not null && over.Event is not MarkerEvent && (at.X < over.Box.X + Math.Min(7, over.Box.Width / 3) || at.X > over.Box.Right - Math.Min(7, over.Box.Width / 3));
+            var edge = over is not null && over.Event is not (MarkerEvent or VoiceoverEvent) && (at.X < over.Box.X + Math.Min(7, over.Box.Width / 3) || at.X > over.Box.Right - Math.Min(7, over.Box.Width / 3));
             Cursor = new Cursor(edge ? StandardCursorType.SizeWestEast : over is not null ? StandardCursorType.Hand : StandardCursorType.Arrow);
             return;
         }

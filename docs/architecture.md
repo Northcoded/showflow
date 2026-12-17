@@ -24,6 +24,8 @@
 
 **Speech recognition runs in a second Showflow process** (`--transcribe`), so a crash in it cannot take unsaved work down. Captions are ordinary timeline events, which is why dragging, undo and cutting needed no special handling. Words recognised where the track is silent are dropped, because Whisper invents phrases in silence.
 
+**A re-recorded sentence is an event, not an edit to the sound file.** It mutes the microphone for that stretch and plays a small WAV beside it. Takes are laid over the sound after cuts and speeds, so the new voice always plays at natural speed even where the picture is slowed to make room. Takes nobody uses are deleted when the project is closed, not before, because undo may want them.
+
 ## Capture
 
 | System | Picture | Sound |

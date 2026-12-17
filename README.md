@@ -16,7 +16,7 @@ Download `Showflow.exe` or `Showflow.AppImage` from the newest [release](https:/
 2. Use the small window to pause, add markers or stop. The recording is saved and opened.
 3. Choose **Box** (or another tool) and drag on the picture. Drag its ends on the timeline to set when it appears.
 4. Choose **Zoom** and drag around the part to enlarge.
-5. **Transcribe** turns what you said into text, on your own computer. In the **Transcript** panel you can correct it, or cut a sentence out of the video.
+5. **Transcribe** turns what you said into text, on your own computer. In the **Transcript** panel you can correct it, cut a sentence out of the video, or press **Re-record** to say it again. Speech models and the word list for product and client names are on the main screen.
 6. **Export video**, or **Make guide** for step-by-step instructions with a picture per marker.
 
 | Key | Action | Key | Action |
