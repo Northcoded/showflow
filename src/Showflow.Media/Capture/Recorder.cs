@@ -53,6 +53,8 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
     public Func<Task>? BeforeCapture { get; set; }
     /// <summary>Which capture method is in use, for diagnostics.</summary>
     public string Backend { get; private set; } = "";
+    /// <summary>Why a preferred capture method was not used, if that happened.</summary>
+    public string? FallbackReason { get; private set; }
 
     public async Task StartAsync(RecordingOptions options, CancellationToken ct = default)
     {
@@ -105,7 +107,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                 if (OperatingSystem.IsWindows()) _windowsBackend = attempts[i];
                 break;
             }
-            catch (MediaException) when (i + 1 < attempts.Length) { ReleaseSources(); File.Delete(path); }
+            catch (MediaException e) when (i + 1 < attempts.Length) { FallbackReason = $"{attempts[i]}: {e.Message}"; ReleaseSources(); File.Delete(path); }
         _project = _project with { Segments = [.. _project.Segments, name] };
         await store.SaveAsync(_project, ct); // from here on an interrupted recording can be recovered
         State = RecorderState.Recording;

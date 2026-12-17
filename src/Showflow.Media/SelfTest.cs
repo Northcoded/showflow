@@ -38,6 +38,11 @@ public static class SelfTest
             recorder.Interrupted += (_, why) => Say("      INTERRUPTED: " + why);
             await recorder.StartAsync(new RecordingOptions(sources.First(x => x.Kind == SourceKind.Monitor)) { Microphone = mic, SystemAudio = system });
             Say("      capture method: " + recorder.Backend);
+            if (recorder.FallbackReason is { } reason)
+            {
+                Say("      not used: " + reason);
+                Say(await FFmpeg.DescribeAsync("-h", "filter=gfxcapture"));
+            }
             await Task.Delay(2500);
             recorder.AddMarker("Open the settings");
             await recorder.PauseAsync();

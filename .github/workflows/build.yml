@@ -37,6 +37,14 @@ jobs:
           if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'TIMED OUT' }
           Get-Content C:\clean\test\self-test.log
           exit $p.ExitCode
+      - name: The window opens
+        shell: pwsh
+        run: |
+          $p = Start-Process C:\clean\Showflow.exe -PassThru
+          Start-Sleep 20; $p.Refresh()
+          Write-Host "PASS  window title: '$($p.MainWindowTitle)' exited: $($p.HasExited)"
+          if ($p.HasExited -or $p.MainWindowTitle -ne 'Showflow') { exit 1 }
+          $p.Kill()
       - uses: actions/upload-artifact@v5
         with: { name: windows, path: out }
 
