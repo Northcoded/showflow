@@ -126,8 +126,17 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         switch (backend)
         {
             case "pipewire":
-                _wayland = new WaylandHelper(s.Kind, o.FrameRate, o.ShowCursor, _token);
-                var (w, h, token) = await _wayland.ReadyAsync(ct);
+                int w, h; string token;
+                for (var attempt = 1; ; attempt++)
+                {
+                    _wayland = new WaylandHelper(s.Kind, o.FrameRate, o.ShowCursor, _token);
+                    try { (w, h, token) = await _wayland.ReadyAsync(ct); break; }
+                    catch (NoPictureException e) when (attempt < 3 && (_token is { Length: > 0 } || WaylandHelper.UsesTestSource)) // can be opened again without asking again
+                    {
+                        FallbackReason = $"pipewire attempt {attempt}: {e.Message}";
+                        _wayland.Dispose(); _wayland = null;
+                    }
+                }
                 _token = token;
                 input.AddRange(["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", $"{w}x{h}", "-framerate", "1000", "-i", _wayland.Fifo]);
                 break;

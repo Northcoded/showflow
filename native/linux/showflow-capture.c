@@ -4,7 +4,7 @@
 // PipeWire stream it grants, and writes raw BGRA frames at a steady rate to a FIFO that FFmpeg reads.
 // It is a separate process so that a compositor or driver problem cannot take Showflow down.
 //
-// stderr: one JSON object per line (ready / closed / error). stdin: any line or EOF stops capture.
+// stderr: one JSON object per line (granted / ready / closed / error). stdin: any line or EOF stops capture.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -40,6 +40,8 @@ static char *new_token;
 
 static struct pw_thread_loop *pw_loop;
 static struct pw_stream *stream;
+static struct pw_context *context;
+static struct pw_core *core;
 static struct spa_video_info_raw format;
 static pthread_t writer;
 static bool writer_started;
@@ -190,11 +192,12 @@ static const struct pw_stream_events stream_events = {
 };
 
 static void connect_pipewire(int fd, uint32_t node) {
+    event("granted", ""); // the user has chosen; from here on a picture should arrive within moments
     pw_loop = pw_thread_loop_new("showflow-capture", NULL);
-    struct pw_context *ctx = pw_context_new(pw_thread_loop_get_loop(pw_loop), NULL, 0);
+    context = pw_context_new(pw_thread_loop_get_loop(pw_loop), NULL, 0);
     pw_thread_loop_lock(pw_loop);
     pw_thread_loop_start(pw_loop);
-    struct pw_core *core = fd >= 0 ? pw_context_connect_fd(ctx, fd, NULL, 0) : pw_context_connect(ctx, NULL, 0);
+    core = fd >= 0 ? pw_context_connect_fd(context, fd, NULL, 0) : pw_context_connect(context, NULL, 0);
     if (!core) { pw_thread_loop_unlock(pw_loop); fail("error", "Could not connect to PipeWire."); return; }
     static struct spa_hook hook;
     stream = pw_stream_new(core, "Showflow", pw_properties_new(PW_KEY_MEDIA_TYPE, "Video",
@@ -347,7 +350,17 @@ int main(int argc, char **argv) {
     else if (!request_session()) return 2;
     g_main_loop_run(loop);
 
-    if (pw_loop) pw_thread_loop_stop(pw_loop);
+    // Leave properly: a client that just vanishes can leave the picture source waiting for it for ever,
+    // and the next recording would then get no picture.
+    if (pw_loop) {
+        pw_thread_loop_lock(pw_loop);
+        if (stream) { pw_stream_disconnect(stream); pw_stream_destroy(stream); stream = NULL; }
+        if (core) { pw_core_disconnect(core); core = NULL; }
+        pw_thread_loop_unlock(pw_loop);
+        pw_thread_loop_stop(pw_loop);
+        pw_context_destroy(context);
+        pw_thread_loop_destroy(pw_loop);
+    }
     if (session_handle) g_dbus_connection_call_sync(bus, BUS, session_handle, "org.freedesktop.portal.Session", "Close", NULL, NULL, 0, 2000, NULL, NULL);
     if (writer_started) { // the writer may be blocked on a reader that has stopped reading
         struct timespec until; clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += 2;

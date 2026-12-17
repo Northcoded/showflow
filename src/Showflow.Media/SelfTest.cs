@@ -55,6 +55,7 @@ public static class SelfTest
             var p = await recorder.StopAsync();
             var media = store.MediaPath(p)!;
             Say($"      recorded {p.Width}x{p.Height} at {p.FrameRate} fps, {p.Duration.TotalSeconds:0.00} s, {p.AudioTracks.Count} sound tracks");
+            if (recorder.FallbackReason is { } retried) Say("      note: " + retried);
             Check(p.Duration.TotalSeconds > 4 && Math.Abs((p.Duration - elapsed).TotalSeconds) < 1, $"length matches the timer ({elapsed.TotalSeconds:0.00} s)");
             Check(p.AudioTracks.Count == (mic is null ? 0 : 1) + (system is null ? 0 : 1), "each sound source has its own track");
             foreach (var t in p.AudioTracks)

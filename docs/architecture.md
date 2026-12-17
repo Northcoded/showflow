@@ -41,6 +41,8 @@
 | X11 | `x11grab` | The same |
 | Windows | Windows Graphics Capture (`gfxcapture`), else `gdigrab` | WASAPI through named pipes |
 
+Once the desktop has granted access, a first picture must arrive within 8 seconds; otherwise Showflow says so and, if it can reopen the same source without asking again, tries once more. It never waits for ever. The test rig's PipeWire source is one long-lived node reused for every connection, and under heavy processor load it can stop sending; real desktops create a fresh stream for every recording and every resume.
+
 The Wayland helper asks for permission with the desktop's own dialog every time. It never tries to get around it.
 
 ## Privacy

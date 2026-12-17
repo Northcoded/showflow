@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace Showflow.Media;
 
-public sealed class MediaException(string message) : Exception(message);
+public class MediaException(string message) : Exception(message);
 
 public sealed record AudioStreamInfo(string? Title, string Description);
 public sealed record MediaInfo(TimeSpan Duration, int Width, int Height, double FrameRate, IReadOnlyList<AudioStreamInfo> Audio)
