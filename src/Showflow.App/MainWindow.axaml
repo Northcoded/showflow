@@ -16,7 +16,7 @@
         <Border Background="#303138" CornerRadius="8" Padding="12" Margin="0,26,0,0">
           <StackPanel Spacing="6">
             <TextBlock Text="Recording review preview" FontWeight="SemiBold"/>
-            <TextBlock Text="Native screen capture is not yet available." TextWrapping="Wrap" FontSize="12" Foreground="#A4A7B5"/>
+            <TextBlock Text="Windows and X11 capture preview; Wayland pending." TextWrapping="Wrap" FontSize="12" Foreground="#A4A7B5"/>
           </StackPanel>
         </Border>
       </StackPanel>
@@ -34,9 +34,10 @@
           <StackPanel Spacing="10">
             <TextBlock Text="Welcome to Showflow" FontSize="20" FontWeight="SemiBold"/>
             <TextBlock Text="Import an existing recording, review it in your system video player and save timestamped chapter markers." TextWrapping="Wrap" Foreground="#B8BAC7"/>
-            <TextBlock Text="Native capture and integrated playback are pending." Foreground="#B8A8FF"/>
+            <TextBlock Text="Recording requires FFmpeg on PATH. Wayland capture and audio are pending." Foreground="#B8A8FF"/>
           </StackPanel>
         </Border>
+        <Button x:Name="RecordButton" Content="New recording" Click="Record_Click" HorizontalAlignment="Left"/>
         <TextBlock Text="Recent recordings" FontSize="19" FontWeight="SemiBold" />
         <Border Classes="panel">
           <StackPanel Spacing="9">
