@@ -99,6 +99,47 @@ public partial class MainWindow : Window
         finally { ImportButton.IsEnabled = true; }
     }
 
+    private async void Export_Click(object? sender, RoutedEventArgs e)
+    {
+        ExportButton.IsEnabled = false;
+        string? temporary = null;
+        try
+        {
+            var index = ProjectsList.SelectedIndex;
+            if (index < 0 || index >= _projects.Count) throw new InvalidOperationException("Select a recording.");
+            var project = _projects[index];
+            if (project.ScreenRecording is null) throw new InvalidOperationException("No video in this project.");
+            var source = Path.Combine(_store.RootDirectory, project.Id.ToString("N"), Path.GetFileName(project.ScreenRecording));
+            var destination = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Export MP4", SuggestedFileName = "Showflow recording.mp4",
+                DefaultExtension = "mp4", FileTypeChoices = [new FilePickerFileType("MP4") { Patterns = ["*.mp4"] }]
+            });
+            if (destination is null) return;
+            temporary = Path.Combine(Path.GetTempPath(), $"showflow-{Guid.NewGuid():N}.mp4");
+            ProjectsText.Text = "Exporting video...";
+            var info = new ProcessStartInfo("ffmpeg") { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true };
+            foreach (var arg in new[] { "-nostdin", "-hide_banner", "-loglevel", "error", "-i", source, "-map", "0:v:0", "-map", "0:a?", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", temporary })
+                info.ArgumentList.Add(arg);
+            using var process = Process.Start(info) ?? throw new InvalidOperationException("Unable to start FFmpeg.");
+            var errors = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new InvalidOperationException(await errors);
+            await using var input = File.OpenRead(temporary);
+            await using var output = await destination.OpenWriteAsync();
+            if (output.CanSeek) output.SetLength(0);
+            await input.CopyToAsync(output);
+            await output.FlushAsync();
+            ProjectsText.Text = "MP4 exported. Original recording unchanged.";
+        }
+        catch (Exception ex) { ProjectsText.Text = $"Export failed: {ex.Message}"; }
+        finally
+        {
+            if (temporary is not null) try { File.Delete(temporary); } catch (IOException) { }
+            ExportButton.IsEnabled = true;
+        }
+    }
+
     private void Play_Click(object? sender, RoutedEventArgs e)
     {
         try
