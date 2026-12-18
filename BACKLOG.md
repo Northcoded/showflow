@@ -163,6 +163,9 @@ Client name and duplicating projects: **partial**. Workspaces, presets, branding
 - [x] Zoom panel says how far this recording stays pin-sharp in a 1080p video (recording height ÷ picture height; padding adds room). Tested (SharpZoomTests).
 - [x] Numbered steps (from ShareX): number themselves in timeline order (delete or move one and the rest renumber), optional label in a pill beside the number that flips left near the edge, white ring so they show on any background. Older projects' stored numbers are ignored. Tested (StepTests).
 - [x] On-device text finder (from ShareX's OCR): Polish › "Cover private details" reads the screen once a second and covers emails, phone numbers and card numbers (Luhn-checked) from the look before to the look after. PaddleOCR PP-OCRv4 mobile models (11 MB, Apache 2.0) through ONNX Runtime, downloaded from GitHub on first use and SHA-256 checked; nothing leaves the computer. Unchanged screens aren't read twice. Tested (TextFinderTests, PrivateScanTests, --self-test-text in CI on the packaged EXE and AppImage).
-- [ ] Text finder: follow text that scrolls (it's covered per look, so fast scrolling between looks can show briefly); look more often on request; names and addresses (needs a smarter check than patterns).
-- [ ] "Find text in this recording": jump to where a word appears on screen.
-- [ ] Step labels in the written guide.
+- [x] Covers follow scrolling text: sightings of the same detail at following looks make one track; one that moves is followed ten times a second by matching its picture frame to frame (half-size grey, streamed), re-anchored at every look. Covers have a path; the preview, export and dragging use it. Tested frame by frame on a fast scroll (ScrollingCoverTests), with a still-cover control.
+- [x] Fix: a small change on screen (one new line) now counts as a change and is read again; before, an average let it through.
+- [x] Find tab (Ctrl+F): searches the transcript and the text read on screen (kept in screen-text.json beside the recording, redone if the recording changes); a found line can be covered. Tested (ScreenIndexTests).
+- [ ] Find tab: "Cover" on a found line doesn't follow scrolling yet (the private-details check does).
+- [ ] Text finder: look more often on request; names and addresses (needs a smarter check than patterns).
+- [x] Step labels in the written guide: listed under their chapter, numbered as in the screenshot, which is taken when most of them show. Steps alone make a guide. Tested (GuideStepTests).

@@ -165,6 +165,28 @@ public sealed record AnnotationEvent : EditorEvent
     public bool Animate { get; init; } = true;
     /// <summary>For boxes and circles: an outline, an outline with a light fill, or a highlighter fill.</summary>
     public BoxStyle Style { get; init; }
+    /// <summary>
+    /// Where the box is over time, for one that follows something moving, such as text being scrolled. Times are in
+    /// recording seconds; positions are the box's top-left corner. Between points it moves in a straight line.
+    /// </summary>
+    public List<PathPoint>? Path { get; init; }
+
+    /// <summary>This box as it is at a moment: moved along its path, if it has one.</summary>
+    public AnnotationEvent At(TimeSpan t)
+    {
+        if (Path is not { Count: > 0 } path) return this;
+        var s = t.TotalSeconds;
+        if (s <= path[0].T) return this with { X = path[0].X, Y = path[0].Y };
+        if (s >= path[^1].T) return this with { X = path[^1].X, Y = path[^1].Y };
+        var i = path.FindIndex(q => q.T > s);
+        var (a, b) = (path[i - 1], path[i]);
+        var f = b.T > a.T ? (s - a.T) / (b.T - a.T) : 0;
+        return this with { X = a.X + (b.X - a.X) * f, Y = a.Y + (b.Y - a.Y) * f };
+    }
+
+    /// <summary>Moved as a whole, path and all.</summary>
+    public AnnotationEvent Shifted(double dx, double dy) =>
+        this with { X = X + dx, Y = Y + dy, Path = Path?.Select(q => q with { X = q.X + dx, Y = q.Y + dy }).ToList() };
     [JsonIgnore] public bool IsRedaction => Shape is AnnotationShape.Blur or AnnotationShape.Pixelate or AnnotationShape.Mask;
 }
 /// <summary>
@@ -178,6 +200,8 @@ public sealed record KeyEvent : EditorEvent
 }
 
 public enum BoxStyle { Outline, Tinted, Highlight }
+public sealed record PathPoint(double T, double X, double Y);
+
 /// <summary>Numbered steps count themselves in timeline order, so deleting or moving one renumbers the rest.</summary>
 public static class Steps
 {

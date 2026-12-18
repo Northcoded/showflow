@@ -132,3 +132,63 @@ public class ScreenIndexTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public class ScrollingCoverTests
+{
+    // Where the email's text sits at a moment: still for 1 s, scrolls up 300 px over 2 s (fast), then still again.
+    private static float Top(double t) => 520 - 300 * (float)Math.Clamp((t - 1) / 2, 0, 1);
+
+    /// <summary>The cover follows an email while the page scrolls, every frame, not just at each look.</summary>
+    [Fact]
+    public async Task CoverFollowsScrollingText()
+    {
+        if (!TextFinder.IsReady) return;
+        var dir = Directory.CreateTempSubdirectory("showflow-scroll").FullName;
+        try
+        {
+            const int fps = 30; const double seconds = 5;
+            var video = Path.Combine(dir, "scroll.mp4");
+            using var paint = new SKPaint { Color = new SKColor(30, 30, 30), TextSize = 24, IsAntialias = true, Typeface = SKTypeface.FromFamilyName("DejaVu Sans") };
+            var width = paint.MeasureText("billing.contact@northside.ca");
+            using (var ff = FFmpeg.Start(["-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra", "-s", "1280x720", "-r", $"{fps}", "-i", "pipe:0", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "18", "-y", video], input: true))
+            {
+                using var bitmap = new SKBitmap(new SKImageInfo(1280, 720, SKColorType.Bgra8888, SKAlphaType.Premul));
+                using var c = new SKCanvas(bitmap);
+                for (var f = 0; f < fps * seconds; f++)
+                {
+                    var top = Top(f / (double)fps);
+                    c.Clear(new SKColor(248, 248, 248));
+                    // A page of other lines scrolling along with it, as a real page does.
+                    for (var line = -10; line < 30; line++) c.DrawText($"Invoice line {line}: Widgets and parts, quantity {line * 7 % 13}", 120, top + 60 * line - 300, paint);
+                    c.DrawText("Contact: billing.contact@northside.ca", 600, top, paint);
+                    var bytes = bitmap.Bytes;
+                    await ff.StandardInput.BaseStream.WriteAsync(bytes);
+                }
+                ff.StandardInput.Close();
+                await ff.WaitForExitAsync();
+            }
+            var p = new Showflow.Core.RecordingProject { Width = 1280, Height = 720, Duration = TimeSpan.FromSeconds(seconds) };
+            var finds = await PrivateText.ScanAsync(video, p);
+            var find = Assert.Single(finds.Where(x => x.Kind == "Email address"));
+            Assert.NotNull(find.Path);
+            var cover = PrivateText.Covers(p, [find]).Single();
+            // The control: a cover that stays put leaves the email showing once it has scrolled.
+            var still = cover with { Path = null };
+            Assert.False(still.Y * 720 <= Top(3.5) - 17 + 3, "a still cover wouldn't follow");
+            Assert.True(find.Path!.Count >= 3, $"{find.Path.Count} path points");
+            // Check every frame: the email's letters must be inside the cover.
+            var x0 = 600 + new SKPaint { Typeface = paint.Typeface, TextSize = 24 }.MeasureText("Contact: ");
+            for (var f = 0; f < fps * seconds; f++)
+            {
+                var t = TimeSpan.FromSeconds(f / (double)fps);
+                Assert.True(cover.IsActiveAt(t), $"covered at {t.TotalSeconds:0.00} s");
+                var at = cover.At(t);
+                var top = Top(t.TotalSeconds);
+                double left = at.X * 1280, right = (at.X + at.Width) * 1280, up = at.Y * 720, down = (at.Y + at.Height) * 720;
+                Assert.True(left <= x0 + 2 && right >= x0 + width - 2 && up <= top - 17 + 3 && down >= top + 5 - 3,
+                    $"at {t.TotalSeconds:0.00} s the email is at y {top - 17:0}–{top + 5:0}, the cover at {up:0}–{down:0}, x {left:0}–{right:0} for {x0:0}–{x0 + width:0}");
+            }
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}

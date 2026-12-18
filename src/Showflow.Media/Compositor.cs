@@ -87,10 +87,10 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         DrawPicture(canvas, source, width, height, view, start);
 
         // Redactions first, so that boxes and labels can sit on top of them.
-        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.IsRedaction && a.IsActiveAt(t))) DrawRedaction(canvas, source, a, width, height);
-        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.Shape == AnnotationShape.Spotlight && a.IsActiveAt(t))) DrawShape(canvas, a, width, height, t, a.Id != withoutFade, 0);
+        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.IsRedaction && a.IsActiveAt(t))) DrawRedaction(canvas, source, a.At(t), width, height);
+        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.Shape == AnnotationShape.Spotlight && a.IsActiveAt(t))) DrawShape(canvas, a.At(t), width, height, t, a.Id != withoutFade, 0);
         foreach (var a in _events.OfType<AnnotationEvent>().Where(a => !a.IsRedaction && a.Shape != AnnotationShape.Spotlight && a.IsActiveAt(t)))
-            DrawShape(canvas, a, width, height, t, a.Id != withoutFade, a.Shape == AnnotationShape.Step ? Steps.Number(_events, a) : 0);
+            DrawShape(canvas, a.At(t), width, height, t, a.Id != withoutFade, a.Shape == AnnotationShape.Step ? Steps.Number(_events, a) : 0);
         if (project.ShowClicks)
             foreach (var c in _events.OfType<ClickEvent>().Where(c => Visible(c, t)))
             {

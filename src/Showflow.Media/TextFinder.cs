@@ -12,7 +12,11 @@ namespace Showflow.Media;
 public sealed record FoundText(string Text, SKRectI Box, double Score);
 
 /// <summary>Something private in a recording: what kind, where (0–1 of the picture) and when.</summary>
-public sealed record PrivateFind(string Kind, double X, double Y, double Width, double Height, TimeSpan Start, TimeSpan End);
+public sealed record PrivateFind(string Kind, double X, double Y, double Width, double Height, TimeSpan Start, TimeSpan End)
+{
+    /// <summary>Where it moved, for something that scrolled; null when it stayed put.</summary>
+    public List<PathPoint>? Path { get; init; }
+}
 
 /// <summary>
 /// Reads text in pictures, entirely on this computer: PaddleOCR's small detection and English recognition models
@@ -256,54 +260,99 @@ public static partial class PrivateText
     public static async Task<List<PrivateFind>> ScanAsync(string file, RecordingProject p, IProgress<double>? progress = null, CancellationToken ct = default, double every = 1.0)
     {
         if (!TextFinder.IsReady) throw new MediaException("The text model isn’t downloaded yet.");
-        var found = new List<(PrivateFind Find, string Text, TimeSpan Last)>();
+        // 1. Every sighting of something private, at each look.
+        var seen = new List<(TimeSpan T, string Kind, string Key, double X, double Y, double W, double H)>();
         var times = new List<TimeSpan>();
         for (var t = 0.0; t < p.Duration.TotalSeconds; t += every) times.Add(TimeSpan.FromSeconds(t));
         if (times.Count == 0) return [];
-        using var reader = new ScreenTextReader();
-        byte[]? lastLook = null; List<FoundText> lastLines = [];
-        for (var n = 0; n < times.Count; n++)
+        using (var reader = new ScreenTextReader())
         {
-            ct.ThrowIfCancellationRequested();
-            var t = times[n];
-            var raw = await Frames.GrabAsync(file, t, p.Width, p.Height, p.Duration, ct);
-            if (raw is not null)
+            byte[]? lastLook = null; List<FoundText> lastLines = [];
+            for (var n = 0; n < times.Count; n++)
             {
-                var look = Thumbnail(raw, p.Width, p.Height);
-                // A screen that hasn't changed since the last look has the same text: no need to read it again.
-                if (lastLook is null || Changed(look, lastLook))
-                    lastLines = await Task.Run(() =>
-                    {
-                        using var bitmap = new SKBitmap(new SKImageInfo(p.Width, p.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
-                        System.Runtime.InteropServices.Marshal.Copy(raw, 0, bitmap.GetPixels(), Math.Min(raw.Length, bitmap.ByteCount));
-                        return reader.Read(bitmap, longOnly: true);
-                    }, ct);
-                lastLook = look;
-                var lines = lastLines;
-                foreach (var line in lines)
-                    foreach (var (kind, from, to) in In(line.Text))
-                    {
-                        var b = line.Box;
-                        double x = (b.Left + b.Width * from) / p.Width, wd = b.Width * (to - from) / p.Width;
-                        // A little extra round each find, since letters differ in width.
-                        var spare = b.Height * 0.4 / p.Width;
-                        var f = new PrivateFind(kind, Math.Max(0, x - spare), (double)b.Top / p.Height, Math.Min(1, wd + 2 * spare), (double)b.Height / p.Height,
-                            // From the look before to the look after: in between nobody checked, so it stays covered.
-                            t - TimeSpan.FromSeconds(every), t + TimeSpan.FromSeconds(every));
-                        var key = new string(line.Text.Substring((int)(from * line.Text.Length), Math.Max(1, (int)((to - from) * line.Text.Length))).Where(char.IsLetterOrDigit).ToArray());
-                        var same = found.FindIndex(g => g.Text == key && g.Last >= t - TimeSpan.FromSeconds(every * 1.5) && Overlap(g.Find, f) > 0.3);
-                        if (same >= 0)
+                ct.ThrowIfCancellationRequested();
+                var t = times[n];
+                var raw = await Frames.GrabAsync(file, t, p.Width, p.Height, p.Duration, ct);
+                if (raw is not null)
+                {
+                    var look = Thumbnail(raw, p.Width, p.Height);
+                    // A screen that hasn't changed since the last look has the same text: no need to read it again.
+                    if (lastLook is null || Changed(look, lastLook))
+                        lastLines = await Task.Run(() =>
                         {
-                            var g = found[same].Find;
-                            double gx = Math.Min(g.X, f.X), gy = Math.Min(g.Y, f.Y);
-                            found[same] = (g with { X = gx, Y = gy, Width = Math.Max(g.X + g.Width, f.X + f.Width) - gx, Height = Math.Max(g.Y + g.Height, f.Y + f.Height) - gy, End = f.End }, key, t);
+                            using var bitmap = new SKBitmap(new SKImageInfo(p.Width, p.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+                            System.Runtime.InteropServices.Marshal.Copy(raw, 0, bitmap.GetPixels(), Math.Min(raw.Length, bitmap.ByteCount));
+                            return reader.Read(bitmap, longOnly: true);
+                        }, ct);
+                    lastLook = look;
+                    foreach (var line in lastLines)
+                        foreach (var (kind, from, to) in In(line.Text))
+                        {
+                            var b = line.Box;
+                            double x = (b.Left + b.Width * from) / p.Width, wd = b.Width * (to - from) / p.Width;
+                            // A little extra round each find, since letters differ in width.
+                            var spare = b.Height * 0.4 / p.Width;
+                            var key = new string(line.Text.Substring((int)(from * line.Text.Length), Math.Max(1, (int)((to - from) * line.Text.Length))).Where(char.IsLetterOrDigit).ToArray());
+                            seen.Add((t, kind, key, Math.Max(0, x - spare), (double)b.Top / p.Height, Math.Min(1, wd + 2 * spare), (double)b.Height / p.Height));
                         }
-                        else found.Add((f, key, t));
-                    }
+                }
+                progress?.Report((n + 1) * 0.8 / times.Count);
             }
-            progress?.Report((n + 1) / (double)times.Count);
         }
-        return found.Select(g => g.Find with { Start = g.Find.Start < TimeSpan.Zero ? TimeSpan.Zero : g.Find.Start, End = g.Find.End > p.Duration ? p.Duration : g.Find.End }).ToList();
+
+        // 2. Sightings of the same thing at following looks make one track, even when it moved.
+        var tracks = new List<List<(TimeSpan T, string Kind, string Key, double X, double Y, double W, double H)>>();
+        foreach (var group in seen.GroupBy(x => x.T).OrderBy(g => g.Key))
+        {
+            var taken = new HashSet<int>();
+            foreach (var x in group)
+            {
+                var best = -1; var bestDistance = double.MaxValue;
+                for (var i = 0; i < tracks.Count; i++)
+                {
+                    var last = tracks[i][^1];
+                    if (taken.Contains(i) || last.Key != x.Key || last.T < x.T - TimeSpan.FromSeconds(every * 1.5)) continue;
+                    var d = Math.Abs(last.X - x.X) + Math.Abs(last.Y - x.Y);
+                    if (d < bestDistance) { bestDistance = d; best = i; }
+                }
+                if (best >= 0) { tracks[best].Add(x); taken.Add(best); }
+                else { tracks.Add([x]); taken.Add(tracks.Count - 1); }
+            }
+        }
+
+        // 3. Each covers from the look before its first sighting to the look after its last: in between nobody checked.
+        //    One that moved is followed frame by frame, so its cover moves with it.
+        var finds = new List<PrivateFind>();
+        for (var i = 0; i < tracks.Count; i++)
+        {
+            var track = tracks[i];
+            var start = track[0].T - TimeSpan.FromSeconds(every); if (start < TimeSpan.Zero) start = TimeSpan.Zero;
+            var end = track[^1].T + TimeSpan.FromSeconds(every); if (end > p.Duration) end = p.Duration;
+            double w = track.Max(x => x.W), h = track.Max(x => x.H);
+            var moved = track.Any(x => Math.Abs(x.X - track[0].X) > 0.004 || Math.Abs(x.Y - track[0].Y) > 0.004);
+            var find = new PrivateFind(track[0].Kind, track[0].X, track[0].Y, w, h, start, end);
+            if (moved || await MovesAsync(file, p, start, end, ct))
+            {
+                var path = await MotionTracker.FollowAsync(file, p, start, end, w, h, track.Select(x => new MotionTracker.Anchor(x.T, x.X, x.Y)).ToList(), ct);
+                if (path.Count > 1) find = find with { X = path[0].X, Y = path[0].Y, Path = path };
+            }
+            finds.Add(find);
+            progress?.Report(0.8 + 0.2 * (i + 1) / tracks.Count);
+        }
+        return finds;
+    }
+
+    /// <summary>Whether anything on screen changes between two moments, checked at the start, middle and end.</summary>
+    private static async Task<bool> MovesAsync(string file, RecordingProject p, TimeSpan from, TimeSpan to, CancellationToken ct)
+    {
+        byte[]? first = null;
+        foreach (var t in new[] { from, from + (to - from) / 2, to - TimeSpan.FromSeconds(0.05) })
+        {
+            if (await Frames.GrabAsync(file, t < from ? from : t, p.Width, p.Height, p.Duration, ct) is not { } raw) continue;
+            var look = Thumbnail(raw, p.Width, p.Height);
+            if (first is null) first = look; else if (Changed(first, look)) return true;
+        }
+        return false;
     }
 
     /// <summary>Cover boxes for what the text finder spotted, leaving out anything already covered.</summary>
@@ -314,7 +363,7 @@ public static partial class PrivateText
             a.X <= f.X + 0.002 && a.Y <= f.Y + 0.002 && a.X + a.Width >= f.X + f.Width - 0.002 && a.Y + a.Height >= f.Y + f.Height - 0.002;
         var existing = p.Events.OfType<AnnotationEvent>().ToList();
         return finds.Where(f => !existing.Any(a => Covers(a, f)))
-            .Select(f => new AnnotationEvent { Shape = AnnotationShape.Mask, X = f.X, Y = f.Y, Width = f.Width, Height = f.Height, Start = f.Start, Duration = f.End - f.Start, Color = "#1F2937", Text = f.Kind, Animate = false })
+            .Select(f => new AnnotationEvent { Shape = AnnotationShape.Mask, X = f.X, Y = f.Y, Width = f.Width, Height = f.Height, Start = f.Start, Duration = f.End - f.Start, Color = "#1F2937", Text = f.Kind, Animate = false, Path = f.Path })
             .ToList();
     }
 

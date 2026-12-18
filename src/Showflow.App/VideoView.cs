@@ -96,7 +96,7 @@ internal sealed class VideoView : Control
 
     private static Rect Area(ZoomEvent z) { var v = new CameraView(z.CenterX, z.CenterY, z.Scale).Clamped(); return new(v.X - 0.5 / v.Scale, v.Y - 0.5 / v.Scale, 1 / v.Scale, 1 / v.Scale); }
     /// <summary>Corner handles; an arrow only has its two ends.</summary>
-    private static Point[] Handles(EditorEvent? e) => e switch
+    private Point[] Handles(EditorEvent? e) => (e is AnnotationEvent moving ? moving.At(ShownTime) : e) switch
     {
         AnnotationEvent { Shape: AnnotationShape.Arrow } a => [new(a.X, a.Y), new(a.X + a.Width, a.Y + a.Height)],
         AnnotationEvent a => Corners(new Rect(a.X, a.Y, a.Width, a.Height)),
@@ -120,7 +120,7 @@ internal sealed class VideoView : Control
             var a = Area(z); var box = new Rect(ToScreen(a.X, a.Y), ToScreen(a.Right, a.Bottom));
             c.DrawRectangle(new SolidColorBrush(Color.FromArgb(36, 255, 138, 31)), new Pen(Ui.Accent, 2), box);
         }
-        else if (e is AnnotationEvent { Shape: not AnnotationShape.Arrow } n && n.IsActiveAt(ShownTime))
+        else if (e is AnnotationEvent { Shape: not AnnotationShape.Arrow } selected && selected.IsActiveAt(ShownTime) && selected.At(ShownTime) is var n)
             c.DrawRectangle(null, new Pen(Brushes.White, 1, DashStyle.Dash), new Rect(ToScreen(n.X, n.Y), ToScreen(n.X + n.Width, n.Y + n.Height)));
         if (e is ZoomEvent || e?.IsActiveAt(ShownTime) == true)
             foreach (var h in Handles(e)) c.DrawEllipse(Brushes.White, new Pen(Ui.Accent, 2), ToScreen(h.X, h.Y), 5, 5);
@@ -147,7 +147,7 @@ internal sealed class VideoView : Control
         if (_handle < 0)
         {
             // Topmost first; a selected zoom area can be dragged from anywhere inside it.
-            var hit = _edit.Current.Events.OfType<AnnotationEvent>().Where(e => e.IsActiveAt(ShownTime)).Reverse().FirstOrDefault(e => Hit(e, at)) as EditorEvent
+            var hit = _edit.Current.Events.OfType<AnnotationEvent>().Where(e => e.IsActiveAt(ShownTime)).Reverse().FirstOrDefault(e => Hit(e.At(ShownTime), at)) as EditorEvent
                       ?? (current is ZoomEvent z && Area(z).Contains(at) ? z : null);
             if (hit?.Id != Selected) SelectionRequested?.Invoke(hit?.Id);
             current = hit;
@@ -171,7 +171,9 @@ internal sealed class VideoView : Control
         var at = ToRecording(a.GetPosition(this));
         if (_drawing is not null) { _drawEnd = Clamp(at); InvalidateVisual(); return; }
         var d = at - from;
-        EditorEvent? next = _dragged switch
+        // A box that follows something is edited where it is now; moving it moves its whole path.
+        var original = _dragged as AnnotationEvent;
+        EditorEvent? next = (original is { Path: not null } ? original.At(ShownTime) : _dragged) switch
         {
             AnnotationEvent { Shape: AnnotationShape.Arrow } n when _handle == 0 => n with { X = n.X + d.X, Y = n.Y + d.Y, Width = n.Width - d.X, Height = n.Height - d.Y },
             AnnotationEvent { Shape: AnnotationShape.Arrow } n when _handle == 1 => n with { Width = n.Width + d.X, Height = n.Height + d.Y },
@@ -181,6 +183,8 @@ internal sealed class VideoView : Control
             ZoomEvent z => new CameraView(z.CenterX + d.X, z.CenterY + d.Y, z.Scale).Clamped() is var v ? z with { CenterX = v.X, CenterY = v.Y, Automatic = false, FollowCursor = false } : null,
             _ => null
         };
+        if (original is { Path: not null } && next is AnnotationEvent edited && original.At(ShownTime) is var shown)
+            next = original.Shifted(edited.X - shown.X, edited.Y - shown.Y) with { Width = edited.Width, Height = edited.Height };
         if (next is not null) _edit.ReplaceEvent(next, "drag" + next.Id);
     }
     private static Rect Resize(Rect r, int corner, Point to)
