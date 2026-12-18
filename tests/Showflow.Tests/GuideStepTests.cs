@@ -8,6 +8,9 @@ public class GuideStepTests
 {
     private static AnnotationEvent Step(double at, string? label) => new() { Shape = AnnotationShape.Step, Start = TimeSpan.FromSeconds(at), Duration = TimeSpan.FromSeconds(3), X = 0.3, Y = 0.3, Width = 0.04, Height = 0.07, Text = label };
 
+    /// <summary>The unit tests on the build machines run without FFmpeg; the packaged app's self-test covers guides there.</summary>
+    private static bool HasFFmpeg() { try { FFmpeg.Start(["-version"]).Dispose(); return true; } catch (MediaException) { return false; } }
+
     private static async Task<string> Clip(string dir)
     {
         var video = Path.Combine(dir, "clip.mp4");
@@ -19,6 +22,7 @@ public class GuideStepTests
     [Fact]
     public async Task NumberedStepsAreListedUnderTheirChapter()
     {
+        if (!HasFFmpeg()) return;
         var dir = Directory.CreateTempSubdirectory("showflow-guide").FullName;
         try
         {
@@ -36,6 +40,7 @@ public class GuideStepTests
     [Fact]
     public async Task WithoutMarkersEachStepIsASection()
     {
+        if (!HasFFmpeg()) return;
         var dir = Directory.CreateTempSubdirectory("showflow-guide").FullName;
         try
         {
