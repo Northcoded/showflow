@@ -168,13 +168,16 @@ public static class SelfTest
             await using (var player = new PreviewPlayer(p, media))
             {
                 var times = new List<TimeSpan>();
-                player.FrameReady += f => { lock (times) times.Add(f.Time); };
+                var heights = new List<int>();
+                player.FrameReady += f => { lock (times) { times.Add(f.Time); heights.Add(f.Height); } };
                 player.Play(); await Task.Delay(2200); await player.PauseAsync();
                 var at = player.Position.TotalSeconds;
                 Check(at is > 1.2 and < 2.4 && times.Count > 25, $"plays in the app ({times.Count} frames, reached {at:0.00} s{(player.HasSound ? "" : ", no sound device")})");
                 times.Clear();
                 await player.SeekAsync(TimeSpan.FromSeconds(3)); await Task.Delay(1500);
-                Check(times.Count == 1 && times[0] == TimeSpan.FromSeconds(3), "scrubs to a chosen moment");
+                // A quick frame first, then, for recordings bigger than the preview, the same moment at full size.
+                var full = p.Height > 720;
+                Check(times.Count == (full ? 2 : 1) && times.All(t => t == TimeSpan.FromSeconds(3)) && (!full || heights[^1] == Math.Min(2160, p.Height)), $"scrubs to a chosen moment ({times.Count} frames, {string.Join("/", heights)} high)");
             }
 
             // Smoothness: playing across three cuts must not stall, and a scrub picture must be there almost at once.
