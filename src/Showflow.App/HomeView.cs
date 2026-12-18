@@ -117,7 +117,7 @@ internal sealed class HomeView : UserControl
         var mic = _mic.SelectedItem as AudioDevice ?? NoMic; var system = _system.SelectedItem as AudioDevice ?? NoSound;
         AppSettings.Change(x => x with { Microphone = mic.Id, SystemAudio = system.Id });
         var s = AppSettings.Current;
-        _starting = true;
+        _starting = true; Trace.Mark("record pressed");
         _status.Text = source.ChosenByDesktop ? "Choose what to share in your desktop’s window." : "Starting…";
         try
         {

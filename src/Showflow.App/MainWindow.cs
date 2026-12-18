@@ -7,6 +7,14 @@ using Showflow.Storage;
 
 namespace Showflow.App;
 
+/// <summary>SHOWFLOW_TRACE=1 prints timings, for finding slow steps.</summary>
+internal static class Trace
+{
+    private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+    private static readonly bool On = Environment.GetEnvironmentVariable("SHOWFLOW_TRACE") == "1";
+    public static void Mark(string what) { if (On) Console.Error.WriteLine($"{Clock.ElapsedMilliseconds,7} ms  {what}"); }
+}
+
 public sealed class MainWindow : Window
 {
     public static MainWindow? Instance { get; private set; }
@@ -96,16 +104,27 @@ public sealed class MainWindow : Window
 
     public async Task RecordAsync(RecordingOptions options)
     {
+        // The bar appears the moment the source is ready, not once the first second is on disk:
+        // it says "Starting" until recording has really begun.
         Recorder.BeforeCapture = async () =>
         {
-            if (WindowState == WindowState.Minimized) return; // resuming after a pause
-            await Dispatcher.UIThread.InvokeAsync(() => WindowState = WindowState.Minimized);
-            await Task.Delay(350); // time for the desktop's own animation
+            if (_bar is not null) return; // resuming after a pause
+            Trace.Mark("before capture");
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                WindowState = WindowState.Minimized;
+                _bar = new RecorderBar(this);
+                _bar.Show(); Trace.Mark("bar shown");
+            });
+            await Task.Delay(250); // time for the desktop's own animation
         };
         try { await Recorder.StartAsync(options); }
-        catch { WindowState = WindowState.Normal; Activate(); throw; }
-        _bar = new RecorderBar(this);
-        _bar.Show();
+        catch
+        {
+            _bar?.Finish(); _bar = null;
+            WindowState = WindowState.Normal; Activate();
+            throw;
+        }
     }
     public async Task StopRecordingAsync() => await ShowAfterRecording(await Recorder.StopAsync());
 

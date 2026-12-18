@@ -19,7 +19,7 @@ internal sealed class RecorderBar : Window
         Title = "Showflow is recording"; Topmost = true; CanResize = false; SizeToContent = SizeToContent.WidthAndHeight; SystemDecorations = SystemDecorations.None;
         WindowStartupLocation = WindowStartupLocation.Manual;
         if (main.Screens.Primary is { } screen) Position = new PixelPoint(screen.WorkingArea.X + (screen.WorkingArea.Width - (int)(340 * screen.Scaling)) / 2, screen.WorkingArea.Bottom - (int)(90 * screen.Scaling));
-        var time = Ui.Text("0:00", 18, true); time.MinWidth = 58; time.FontFeatures = Ui.Digits; time.TextWrapping = TextWrapping.NoWrap;
+        var time = Ui.Text("0:00", 18, true); time.MinWidth = 72; time.FontFeatures = Ui.Digits; time.TextWrapping = TextWrapping.NoWrap;
         var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 12, Height = 12, Fill = Ui.Red, Margin = new Thickness(4, 0, 2, 0) };
         var note = Ui.Text("", 13, color: Ui.Dim); note.TextWrapping = TextWrapping.NoWrap; note.IsVisible = false;
         var r = main.Recorder;
@@ -38,8 +38,17 @@ internal sealed class RecorderBar : Window
         var body = new Border { Background = Ui.Stage, BorderBrush = Ui.Raised, BorderThickness = new Thickness(1), Padding = new Thickness(12, 9), Child = row };
         body.PointerPressed += (_, e) => { if (e.GetCurrentPoint(body).Properties.IsLeftButtonPressed) BeginMoveDrag(e); };
         Content = body;
+        var started = false;
+        foreach (var b in new Control[] { pause, mark, stop }) b.IsEnabled = false;
+        time.Text = "Starting"; time.Foreground = Ui.Dim; dot.Opacity = 0.35;
         var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Normal, (_, _) =>
         {
+            if (!started)
+            {
+                if (r.State != RecorderState.Recording) return;
+                started = true; time.Foreground = Ui.Ink; dot.Opacity = 1;
+                foreach (var b in new Control[] { pause, mark, stop }) b.IsEnabled = true;
+            }
             time.Text = r.Elapsed.TotalHours >= 1 ? r.Elapsed.ToString(@"h\:mm\:ss") : r.Elapsed.ToString(@"m\:ss");
             if (r.FreeBytes < 3L << 30) { note.Text = $"Only {r.FreeBytes >> 20} MB free"; note.IsVisible = true; }
         });

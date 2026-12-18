@@ -10,7 +10,7 @@ namespace Showflow.App;
 /// <summary>Speech models on the main screen: see, download, choose and delete them. Downloads carry on while you edit.</summary>
 internal sealed class SpeechPanel : UserControl
 {
-    private readonly StackPanel _rows = new() { Spacing = 6 };
+    private readonly StackPanel _rows = new() { Spacing = 2 };
     private readonly TextBlock _summary = Ui.Text("", 13, color: Ui.Dim);
     public event Action? Changed;
     /// <summary>What the main screen's button says.</summary>
@@ -36,8 +36,8 @@ internal sealed class SpeechPanel : UserControl
     {
         _rows.Children.Clear();
         var here = Transcriber.Models.Where(m => m.IsHere).ToList(); var preferred = Preferred();
-        _summary.Text = here.Count == 0 ? "Download one to turn speech into text. It runs on this computer; recordings are never uploaded."
-            : $"Using {here.Sum(m => m.Megabytes)} MB. The selected model is used for transcribing.";
+        _summary.Text = here.Count == 0 ? "Click one to download it. Speech is turned into text on this computer; recordings are never uploaded."
+            : $"Click a model to use it. Dimmed ones download first. {here.Sum(m => m.Megabytes)} MB used.";
         Announce();
         foreach (var m in Transcriber.Models) _rows.Children.Add(Row(m, m.IsHere && m == preferred));
     }
@@ -48,11 +48,33 @@ internal sealed class SpeechPanel : UserControl
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// Click a model to use it. One that is not on this computer yet is shown dimmed, and clicking it downloads it
+    /// and then uses it.
+    /// </summary>
     private Control Row(SpeechModel m, bool selected)
     {
-        var row = new DockPanel { MinHeight = 42 };
-        Control action;
-        if (_downloads.TryGetValue(m.File, out var d))
+        var downloading = _downloads.TryGetValue(m.File, out var d);
+        var mark = selected ? Ui.Icon(Icons.Check, 18, Ui.Accent) : m.IsHere || downloading ? new Border { Width = 18 } : Ui.Icon(Icons.Download, 18, Ui.Dim);
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        var detail = downloading ? "Downloading…" : m.IsHere ? $"{m.About}. {m.Megabytes} MB" : $"{m.About}. Click to download, {m.Megabytes} MB";
+        var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Children = { Ui.Text(m.Name, 14, true), Ui.Text(detail, 12, color: Ui.Dim) } };
+        var inside = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(mark, Dock.Left); mark.Margin = new Thickness(0, 0, 12, 0);
+        inside.Children.Add(mark); inside.Children.Add(text);
+        var pick = new Button { Classes = { "card" }, Content = new Border { Padding = new Thickness(10, 7), Child = inside }, Opacity = m.IsHere || downloading ? 1 : 0.55, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
+        if (selected) pick.Background = Ui.Raised;
+        ToolTip.SetTip(pick, m.IsHere ? (selected ? "In use" : "Use this model") : downloading ? "Downloading" : $"Download and use this model ({m.Megabytes} MB)");
+        pick.Click += (_, _) =>
+        {
+            if (downloading) return;
+            if (!m.IsHere) { _ = DownloadAsync(m); return; }
+            AppSettings.Change(s => s with { SpeechModel = m.File });
+            Refresh();
+        };
+
+        Control? action = null;
+        if (downloading)
         {
             if (d.Shown.Parent is Panel old) old.Children.Remove(d.Shown); // the same text block moves along when the list is rebuilt
             action = Ui.Row(d.Shown, Ui.Button("Cancel", d.Stop.Cancel));
@@ -63,13 +85,8 @@ internal sealed class SpeechPanel : UserControl
                 if (!await Dialogs.Confirm(this, "Delete this model?", $"“{m.Name}” frees {m.Megabytes} MB. You can download it again at any time.", "Delete")) return;
                 Transcriber.Delete(m); Refresh();
             });
-        else action = Ui.Button("Download", () => { _ = DownloadAsync(m); }).With(Icons.Download);
-        action.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(action, Dock.Right);
-        row.Children.Add(action);
-        var name = new StackPanel { Children = { Ui.Text(m.Name, 14, true), Ui.Text($"{m.About}. {m.Megabytes} MB", 12, color: Ui.Dim) } };
-        var pick = new RadioButton { Content = name, IsChecked = selected, IsEnabled = m.IsHere, GroupName = "speech-model", Padding = new Thickness(6, 0, 0, 0) };
-        pick.IsCheckedChanged += (_, _) => { if (pick.IsChecked == true && AppSettings.Current.SpeechModel != m.File) AppSettings.Change(s => s with { SpeechModel = m.File }); Announce(); };
+        var row = new DockPanel();
+        if (action is not null) { action.VerticalAlignment = VerticalAlignment.Center; action.Margin = new Thickness(6, 0, 0, 0); DockPanel.SetDock(action, Dock.Right); row.Children.Add(action); }
         row.Children.Add(pick);
         return row;
     }
@@ -87,6 +104,7 @@ internal sealed class SpeechPanel : UserControl
         catch (OperationCanceledException) { }
         catch (Exception e) { problem = e.Message; }
         _downloads.Remove(m.File);
+        if (problem is null && m.IsHere) AppSettings.Change(s => s with { SpeechModel = m.File }); // downloaded to be used
         Refresh();
         if (problem is not null) await Dialogs.Message(this, "The model was not downloaded", problem);
     }
