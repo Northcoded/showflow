@@ -22,7 +22,7 @@ internal sealed class EditorView : UserControl
         ("Box", "Box", Icons.Box, "Draw a box or circle (1)"), ("Arrow", "Arrow", Icons.Arrow, "Point at something (2)"), ("Text", "Text", Icons.Text, "Add a label (3)"),
         ("Step", "Step", Icons.Step, "Number the steps (4)"), ("Spotlight", "Spotlight", Icons.Spotlight, "Darken everything else (5)"), ("Mask", "Hide", Icons.Hide, "Cover or blur something private (6)"), ("Zoom", "Zoom", Icons.Zoom, "Zoom in on a part (7)")
     ];
-    private static readonly string[] Colors = ["#F03E3E", "#FF8A1F", "#37B24D", "#1C7ED6", "#7048E8", "#FFFFFF", "#111111"];
+    private static readonly string[] Colors = AppTheme.Markup;
     private readonly MainWindow _main;
     private readonly EditHistory _edit;
     private readonly string _file;
@@ -98,7 +98,7 @@ internal sealed class EditorView : UserControl
     private bool _toldSilent;
     private void Toast(string text, string? action = null, Action? act = null) => _main.Toast(text, action, act);
     private void ToastUndo(string text) => Toast(text, "Undo", _edit.Undo);
-    private void ShowPlaying(bool playing) => _play.Content = Ui.Icon(playing ? Icons.Pause : Icons.Play, 20, Ui.OnAccent, solid: true);
+    private void ShowPlaying(bool playing) => _play.Content = Ui.Icon(playing ? Icons.Pause : Icons.Play, 17, Ui.OnAccent, solid: true);
     private async Task PrepareScrubbingAsync()
     {
         try { _player.UseScrubCache(await ScrubCache.OpenAsync(_file, _closed.Token)); }
@@ -116,86 +116,138 @@ internal sealed class EditorView : UserControl
         _ => AppSettings.Current.SeenEditorTip ? "" : "Pick a tool on the left to point something out, or press Polish to tidy the whole video."
     };
 
+    private readonly Button _clientChip = new() { Classes = { "chip" }, Height = 26, FontSize = 12 };
+    private readonly Button _captionsToggle = new() { Classes = { "ghost", "icon" } };
+    private readonly Button _rate = new() { Classes = { "ghost", "small" }, Content = "1×" };
+
+    /// <summary>The editor from the design: top bar, tool rail, picture, timeline, and the side panel on the right.</summary>
     private Control Build(RecordingProject p)
     {
         var title = Ui.Field(p.Title, t => { if (string.IsNullOrWhiteSpace(t)) return false; _edit.Apply(_edit.Current with { Title = t.Trim() }); return true; });
         title.Classes.Add("title"); ToolTip.SetTip(title, "Rename");
         _time.FontFeatures = Ui.Digits; _length.FontFeatures = Ui.Digits; _time.TextWrapping = _length.TextWrapping = TextWrapping.NoWrap;
 
-        // Top: where you are on the left, what comes next on the right.
-        var polish = Ui.Button("Polish", PolishAsync, "Tidies the whole video in one go: pauses, captions, zooms and sound").With(Icons.Polish);
-        var export = Ui.Menu(new Button { Content = Ui.IconText(Icons.Share, "Export", down: true) }.Primary(), Ui.Item(Icons.Video, "Video…", ExportAsync), Ui.Item(Icons.Guide, "Step-by-step guide…", GuideAsync),
+        // ---- Top bar, 52 high ----
+        var polish = Ui.Button("Polish", PolishAsync, "Tidy the whole video in one go: pauses, sound, zooms, captions").With(Icons.Polish);
+        var export = Ui.Menu(new Button { Content = Ui.IconText(Icons.Share, "Export") }.Primary(), Ui.Item(Icons.Video, "Video…", ExportAsync, "Ctrl+E"), Ui.Item(Icons.Guide, "Step-by-step guide…", GuideAsync),
             Ui.Item(Icons.Picture, "This picture…", ScreenshotAsync), new Separator(), Ui.Item(Icons.Package, "Project file, to move or keep…", PackageAsync));
         ((MenuFlyout)export.Flyout!).Placement = PlacementMode.BottomEdgeAlignedRight;
-        var top = new DockPanel { Margin = new Thickness(10, 10, 14, 10) };
-        var right = Ui.Row(_undo, _redo, polish, export); right.Spacing = 8; DockPanel.SetDock(right, Dock.Right);
-        var left = Ui.Row(Ui.IconButton(Icons.Back, "Back to your recordings", _main.GoHomeAsync, 20), title, _saved);
-        top.Children.Add(right); top.Children.Add(left);
+        _clientChip.Flyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft, Content = new ClientPicker(_main.Store, () => _edit.Current.Client, SetClient) };
+        ToolTip.SetTip(_clientChip, "Client");
+        ShowClient();
+        var saved = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0), Children = { Ui.Icon(Icons.Check, 13, Ui.Faint), _saved } };
+        _saved.Foreground = Ui.Faint; _saved.FontSize = 12; _saved.Text = "Saved";
+        var back = Ui.IconButton(Icons.Back, "Back to your recordings", _main.GoHomeAsync, 18);
+        var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { back, title, _clientChip, saved } };
+        var gap = new Border { Width = 1, Height = 22, Background = AppTheme.Border, Margin = new Thickness(4, 0) };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { _undo, _redo, gap, polish, export } };
+        var top = new Border
+        {
+            Height = 52, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent,
+            Padding = new Thickness(10, 0, MainWindow.OwnTitleBar ? 150 : 12, 0), Child = new DockPanel { Children = { right, left } }
+        };
+        DockPanel.SetDock(right, Dock.Right);
 
-        // Left: the tools. Middle: the picture. Right: the words, or whatever is selected.
-        var rail = new StackPanel { Spacing = 2 };
-        var railBox = new Viewbox { Child = rail, StretchDirection = StretchDirection.DownOnly, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0) }; // shrinks in a small window
+        // ---- Tool rail, 64 wide ----
+        var rail = new StackPanel { Spacing = 4, Margin = new Thickness(0, 10, 0, 10) };
         foreach (var t in Rail) rail.Children.Add(RailButton(t.Tool, t.Label, t.Icon, t.Tip));
-        var stage = new Border { Background = Ui.Stage, CornerRadius = new CornerRadius(12), ClipToBounds = true, Child = _video, Padding = new Thickness(10) };
-        _tip.HorizontalAlignment = HorizontalAlignment.Center; _tip.MinHeight = 18;
-        var side = new Border { Classes = { "panel" }, Width = 312, Margin = new Thickness(12, 0, 14, 0), Padding = new Thickness(12), Child = SidePanel() };
+        var railBox = new Border { Width = 64, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 1, 0),
+            Child = new Viewbox { Child = rail, StretchDirection = StretchDirection.DownOnly, VerticalAlignment = VerticalAlignment.Top } };
 
-        _time.HorizontalAlignment = HorizontalAlignment.Left; _length.HorizontalAlignment = HorizontalAlignment.Left;
-        var clock = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left, Children = { _time, _length } };
-        var middleButtons = Ui.Row(Ui.IconButton(Icons.StepBack, "One frame back (Left arrow)", () => _player.StepAsync(-1), 20), _play, Ui.IconButton(Icons.StepForward, "One frame forward (Right arrow)", () => _player.StepAsync(1), 20));
-        middleButtons.Spacing = 10; middleButtons.HorizontalAlignment = HorizontalAlignment.Center;
-        var rate = Ui.Choice(new[] { "0.5×", "1×", "1.5×", "2×" }, "1×", v => _ = _player.SetRateAsync(double.Parse(v.TrimEnd('×'), System.Globalization.CultureInfo.InvariantCulture)));
-        rate.HorizontalAlignment = HorizontalAlignment.Right; ToolTip.SetTip(rate, "Playback speed here. The finished video is not affected.");
-        var transport = new Panel { Margin = new Thickness(4, 8, 4, 4), Children = { clock, middleButtons, rate } };
+        // ---- The picture and its controls ----
+        var stage = new Border { Background = AppTheme.Sunken, ClipToBounds = true, Child = _video, Padding = new Thickness(16) };
+        _time.FontSize = 14; _time.FontWeight = FontWeight.SemiBold; _length.FontSize = 13;
+        var clock = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { _time, _length } };
+        _rate.Flyout = RateMenu(); ToolTip.SetTip(_rate, "Playback speed here. The finished video isn’t affected.");
+        _captionsToggle.Content = Ui.Icon(Icons.Captions, 18); ToolTip.SetTip(_captionsToggle, "Show captions in the video");
+        _captionsToggle.Click += (_, _) => _edit.Apply(_edit.Current with { BurnCaptions = !_edit.Current.BurnCaptions });
+        _tip.FontSize = 12; _tip.Foreground = Ui.Faint; _tip.HorizontalAlignment = HorizontalAlignment.Center; _tip.TextWrapping = TextWrapping.NoWrap; _tip.TextTrimming = TextTrimming.CharacterEllipsis;
+        var controlsRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { _rate, _captionsToggle } };
+        var controlsLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center, Children = { _play, clock } };
+        var controls = new DockPanel { Height = 56, Margin = new Thickness(16, 0, 12, 0), Children = { controlsLeft, controlsRight, _tip } };
+        DockPanel.SetDock(controlsLeft, Dock.Left); DockPanel.SetDock(controlsRight, Dock.Right); _tip.Margin = new Thickness(16, 0);
+        var picture = new DockPanel { Children = { controls, stage } }; DockPanel.SetDock(controls, Dock.Bottom);
 
-        var centre = new DockPanel();
-        DockPanel.SetDock(transport, Dock.Bottom); DockPanel.SetDock(_tip, Dock.Bottom); _tip.Margin = new Thickness(0, 8, 0, 0);
-        centre.Children.Add(transport); centre.Children.Add(_tip); centre.Children.Add(stage);
-        var middle = new Grid { ColumnDefinitions = new("Auto,*,Auto") };
-        Grid.SetColumn(centre, 1); Grid.SetColumn(side, 2);
-        middle.Children.Add(railBox); middle.Children.Add(centre); middle.Children.Add(side);
-
-        // Below: the timeline and the few things done on it all the time.
-        var cut = Ui.Menu(new Button { Content = Ui.IconText(Icons.Cut, "Cut", down: true) }.Quiet(),
+        // ---- Timeline toolbar and timeline ----
+        var split = Ui.Button("Split", Split, "Split at the playhead  S").With(Icons.Split); split.Classes.Add("ghost"); split.Classes.Add("small");
+        var cut = Ui.Menu(new Button { Classes = { "ghost", "small" }, Content = Ui.IconText(Icons.Cut, "Cut") },
             Ui.Item(Icons.Cut, "Everything before here", () => _edit.Apply(Timeline.TrimStart(_edit.Current, _player.Position)), "I"),
             Ui.Item(Icons.Cut, "Everything after here", () => _edit.Apply(Timeline.TrimEnd(_edit.Current, _player.Position)), "O"),
-            Ui.Item(Icons.Speech, "Long pauses", CutSilences), new Separator(), Ui.Item(Icons.Split, "Split here", Split, "S"));
-        var add = Ui.Menu(new Button { Content = Ui.IconText(Icons.Plus, "Add", down: true) }.Quiet(), Ui.Item(Icons.Captions, "Transcript and captions…", TranscribeAsync), Ui.Item(Icons.Zoom, "Zooms on my mouse clicks", SuggestZooms));
-        var bar = new DockPanel { Margin = new Thickness(10, 6, 14, 4) };
-        var scale = Ui.Row(Ui.IconButton(Icons.Minus, "Show more of the timeline", () => _timeline.Zoom(1 / 1.6), 16), Ui.IconButton(Icons.Plus, "Show the timeline in more detail (Ctrl + wheel)", () => _timeline.Zoom(1.6), 16));
-        DockPanel.SetDock(scale, Dock.Right);
-        bar.Children.Add(scale); bar.Children.Add(Ui.Row(cut, Ui.Button("Marker", AddMarker, "Marks this moment as a chapter and a step in the guide (M)").With(Icons.Marker).Quiet(), add));
+            Ui.Item(Icons.Speech, "Long pauses", CutSilences));
+        var marker = Ui.Button("Marker", AddMarker, "Mark this moment as a chapter and a step in the guide  M").With(Icons.Marker); marker.Classes.Add("ghost"); marker.Classes.Add("small");
+        var add = Ui.Menu(new Button { Classes = { "ghost", "small" }, Content = Ui.IconText(Icons.Plus, "Add") }, Ui.Item(Icons.Captions, "Transcript and captions…", TranscribeAsync), Ui.Item(Icons.Zoom, "Zooms on my mouse clicks", SuggestZooms));
+        var zoomOut = Ui.IconButton(Icons.Minus, "Show more of the timeline", () => _timeline.Zoom(1 / 1.6), 15); zoomOut.Classes.Add("small");
+        var zoomIn = Ui.IconButton(Icons.Plus, "Show more detail  Ctrl+wheel", () => _timeline.Zoom(1.6), 15); zoomIn.Classes.Add("small");
+        var fit = Ui.Button("Fit", () => _timeline.Zoom(0), "Show the whole video"); fit.Classes.Add("ghost"); fit.Classes.Add("small");
+        var scale = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { zoomOut, zoomIn, fit } };
+        var bar = new DockPanel { Height = 40, Margin = new Thickness(8, 0, 10, 0), Children = { scale, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { split, cut, marker, add } } } };
+        DockPanel.SetDock(scale, Dock.Right); scale.VerticalAlignment = VerticalAlignment.Center;
+        var timeline = new DockPanel { Children = { bar, new ScrollViewer { Content = _timeline } } };
+        DockPanel.SetDock(bar, Dock.Top);
+        var lower = new Border { BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 1, 0, 0), Child = timeline };
 
-        var grid = new Grid { RowDefinitions = new("Auto,2.5*,Auto,Auto,1.15*") };
-        var splitter = new GridSplitter { Height = 8, Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Rows };
-        grid.RowDefinitions[1].MinHeight = 240; grid.RowDefinitions[4].MinHeight = 110;
-        Control[] rows = [top, middle, splitter, bar, new ScrollViewer { Content = _timeline }];
-        for (var i = 0; i < rows.Length; i++) { Grid.SetRow(rows[i], i); grid.Children.Add(rows[i]); }
-        return grid;
+        // The rail and picture over the timeline; the side panel runs the full height on the right.
+        var work = new Grid { RowDefinitions = new("*,Auto,280"), ColumnDefinitions = new("Auto,*") };
+        var splitter = new GridSplitter { Height = 5, Background = Brushes.Transparent, ResizeDirection = GridResizeDirection.Rows };
+        work.RowDefinitions[0].MinHeight = 260; work.RowDefinitions[2].MinHeight = 150;
+        Grid.SetRow(railBox, 0); Grid.SetRow(picture, 0); Grid.SetColumn(picture, 1);
+        Grid.SetRow(splitter, 1); Grid.SetColumnSpan(splitter, 2); Grid.SetRow(lower, 2); Grid.SetColumnSpan(lower, 2);
+        work.Children.AddRange([railBox, picture, splitter, lower]);
+        var side = new Border { Width = 340, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(14, 14, 14, 10), Child = SidePanel() };
+        var body = new DockPanel { Children = { side, work } }; DockPanel.SetDock(side, Dock.Right);
+        var all = new DockPanel { Children = { top, body } }; DockPanel.SetDock(top, Dock.Top);
+        return all;
+    }
+
+    private MenuFlyout RateMenu()
+    {
+        var f = new MenuFlyout { Placement = PlacementMode.TopEdgeAlignedRight };
+        foreach (var r in new[] { 0.5, 1, 1.5, 2 })
+            f.Items.Add(Ui.Item(Icons.Play, $"{r:0.#}×", async () => { await _player.SetRateAsync(r); _rate.Content = $"{r:0.#}×"; }));
+        return f;
+    }
+
+    private void ShowClient()
+    {
+        var c = _edit.Current.Client;
+        _clientChip.Content = string.IsNullOrWhiteSpace(c) ? "Add client" : c;
+        _clientChip.Classes.Set("ghost", string.IsNullOrWhiteSpace(c));
+    }
+    private void SetClient(string? client)
+    {
+        _fromInspector = true;
+        try { _edit.Apply(_edit.Current with { Client = string.IsNullOrWhiteSpace(client) ? null : client.Trim() }); } finally { _fromInspector = false; }
+        ShowClient();
+        _clientChip.Flyout?.Hide();
+        ShowInspector();
     }
 
     private Button RailButton(string tool, string label, string icon, string tip)
     {
-        var b = new Button { Classes = { "tool", "ghost" }, Content = new StackPanel { Spacing = 4, Children =
+        var b = new Button { Classes = { "tool" }, Content = new StackPanel { Spacing = 3, Children =
         {
-            new Panel { HorizontalAlignment = HorizontalAlignment.Center, Children = { Ui.Icon(icon, 21) } }, new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center }
+            new Panel { HorizontalAlignment = HorizontalAlignment.Center, Children = { Ui.Icon(icon, 20) } }, new TextBlock { Text = label, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center }
         } } };
         b.Click += (_, _) => ChooseTool(_video.Tool == tool ? null : tool);
         ToolTip.SetTip(b, tip); ToolTip.SetPlacement(b, PlacementMode.Right);
+        Avalonia.Automation.AutomationProperties.SetName(b, tip);
         _toolButtons[tool] = b;
         return b;
     }
 
     private Control SidePanel()
     {
-        var tabs = Ui.Row(_words, _details); tabs.Margin = new Thickness(0, 0, 0, 12);
-        DockPanel.SetDock(tabs, Dock.Top);
-        return new DockPanel { Children = { tabs, _side } };
+        var tabs = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 2, Children = { _details, _words } };
+        Grid.SetColumn(_words, 1);
+        _details.HorizontalAlignment = _words.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var track = new Border { Classes = { "track" }, Child = tabs, Margin = new Thickness(0, 0, 0, 14) };
+        DockPanel.SetDock(track, Dock.Top);
+        return new DockPanel { Children = { track, _side } };
     }
     private void ShowSide(bool transcript)
     {
         _side.Content = transcript ? _transcript : _inspectorScroll;
-        foreach (var (b, on) in new[] { (_details, !transcript), (_words, transcript) }) if (on) b.Classes.Add("on"); else b.Classes.Remove("on");
+        foreach (var (b, on) in new[] { (_details, !transcript), (_words, transcript) }) b.Classes.Set("on", on);
         if (transcript) _transcript.Refresh();
     }
 
@@ -391,7 +443,7 @@ internal sealed class EditorView : UserControl
     // ---- editing ----
     private void OnEdited()
     {
-        _unsaved = true; _saved.Text = ""; _autosave.Stop(); _autosave.Start();
+        _unsaved = true; _saved.Text = "Saving…"; _autosave.Stop(); _autosave.Start();
         if (_video.Selected is { } id && _edit.Current.Events.All(e => e.Id != id)) { _video.Selected = _timeline.Selected = null; ShowInspector(); }
         else if (!_fromInspector) ShowInspector();
         if (!_player.IsPlaying) _video.Compose();
@@ -519,112 +571,243 @@ internal sealed class EditorView : UserControl
         try { _edit.Apply(_edit.Current with { AudioTracks = _edit.Current.AudioTracks.Select((t, n) => n == i ? change(t) : t).ToList() }, key + i); } finally { _fromInspector = false; }
     }
 
+    // Pieces of the Details panel, as drawn in the design.
+    private static TextBlock Caption(string text) => new() { Text = text.ToUpperInvariant(), Classes = { "section" }, Margin = new Thickness(0, 8, 0, 0) };
+    private static Control Pair(string label, Control right)
+    {
+        right.VerticalAlignment = VerticalAlignment.Center;
+        var d = new DockPanel { MinHeight = 34, Children = { right, new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap } } };
+        DockPanel.SetDock(right, Dock.Right);
+        return d;
+    }
+    private static ToggleSwitch Switch(string name, bool value, Action<bool> changed)
+    {
+        var t = new ToggleSwitch { IsChecked = value, OnContent = null, OffContent = null, MinWidth = 0 };
+        Avalonia.Automation.AutomationProperties.SetName(t, name);
+        t.IsCheckedChanged += (_, _) => changed(t.IsChecked == true);
+        return t;
+    }
+    /// <summary>A caption with its value on the right, and a slider under both.</summary>
+    private static Control Amount(string label, double value, double min, double max, Func<double, string> show, Action<double> changed)
+    {
+        var shown = new TextBlock { Text = show(value), FontSize = 12, Foreground = AppTheme.Text2, FontFeatures = Ui.Digits };
+        var head = new DockPanel { Children = { shown, Caption(label) } }; DockPanel.SetDock(shown, Dock.Right); shown.VerticalAlignment = VerticalAlignment.Bottom;
+        var slider = new Slider { Minimum = min, Maximum = max, Value = value, Margin = new Thickness(0, -6, 0, -6) };
+        Avalonia.Automation.AutomationProperties.SetName(slider, label);
+        slider.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty) { shown.Text = show(slider.Value); changed(slider.Value); } };
+        return new StackPanel { Children = { head, slider } };
+    }
+    /// <summary>Choices shown as tiles with a small picture: Box / Circle, Outline / Tinted / Highlight.</summary>
+    private static Control Tiles<T>(IEnumerable<(T Value, string Name, Control Picture)> options, T current, Action<T> pick)
+    {
+        var list = options.ToList();
+        var g = new Grid { ColumnSpacing = 8 };
+        for (var i = 0; i < list.Count; i++)
+        {
+            g.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            var (value, name, picture) = list[i];
+            picture.HorizontalAlignment = HorizontalAlignment.Center;
+            var b = new Button { Classes = { "card" }, Height = 58, Content = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center, Children = { picture, new TextBlock { Text = name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Foreground = AppTheme.Text2 } } } };
+            b.Classes.Set("on", Equals(value, current));
+            Avalonia.Automation.AutomationProperties.SetName(b, name);
+            var v = value;
+            b.Click += (_, _) => pick(v);
+            Grid.SetColumn(b, i); g.Children.Add(b);
+        }
+        return g;
+    }
+    private static Control Swatch(string colour, BoxStyle style, bool circle = false)
+    {
+        var c = Color.Parse(colour);
+        return style switch
+        {
+            BoxStyle.Highlight => new Border { Width = 26, Height = 14, CornerRadius = new CornerRadius(circle ? 7 : 2), Background = new SolidColorBrush(c, 0.55) },
+            BoxStyle.Tinted => new Border { Width = 26, Height = 14, CornerRadius = new CornerRadius(circle ? 7 : 2), BorderThickness = new Thickness(1.6), BorderBrush = new SolidColorBrush(c), Background = new SolidColorBrush(c, 0.25) },
+            _ => new Border { Width = 26, Height = 14, CornerRadius = new CornerRadius(circle ? 7 : 2), BorderThickness = new Thickness(1.6), BorderBrush = new SolidColorBrush(c) },
+        };
+    }
+
     private void ShowInspector()
     {
         var items = _inspector.Children; items.Clear();
+        _inspector.Spacing = 10;
         var p = _edit.Current;
+        _captionsToggle.IsVisible = Captions.Of(p).Any();
+        _captionsToggle.Classes.Set("on", p.BurnCaptions);
+        _captionsToggle.Foreground = p.BurnCaptions ? AppTheme.Text : AppTheme.Text3;
         var e = _video.Selected is { } sel ? p.Events.FirstOrDefault(x => x.Id == sel) : null;
         if (e is not null)
         {
             var id = e.Id;
-            items.Add(Ui.Text(e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Step => "Numbered step", AnnotationShape.Mask or AnnotationShape.Blur or AnnotationShape.Pixelate => "Hidden area", var other => other.ToString() }, ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", _ => "Item" }, 17, true));
+            var name = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Circle => "Circle", AnnotationShape.Step => "Step", AnnotationShape.Arrow => "Arrow", AnnotationShape.Text => "Text", AnnotationShape.Spotlight => "Spotlight", _ => "Hidden area" }, ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", _ => "Item" };
+            var icon = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => Icons.Box, AnnotationShape.Circle => Icons.Circle, AnnotationShape.Step => Icons.Step, AnnotationShape.Arrow => Icons.Arrow, AnnotationShape.Text => Icons.Text, AnnotationShape.Spotlight => Icons.Spotlight, _ => Icons.Hide }, ZoomEvent => Icons.Zoom, MarkerEvent => Icons.Marker, CaptionEvent => Icons.Captions, _ => Icons.Mic };
+            var tile = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(7), Background = AppTheme.Surface2, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1),
+                Child = Ui.Icon(icon, 15, e is AnnotationEvent { IsRedaction: false } an && Color.TryParse(an.Color, out var ac) && an.Color != "#111111" ? new SolidColorBrush(ac) : AppTheme.Text) };
+            ((Control)tile.Child).HorizontalAlignment = HorizontalAlignment.Center;
+            var remove = Ui.IconButton(Icons.Trash, "Delete  Delete key", DeleteSelected, 16); remove.Classes.Add("small");
+            var head = new DockPanel { Children = { remove, tile, new TextBlock { Text = name, FontWeight = FontWeight.Bold, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) } } };
+            DockPanel.SetDock(remove, Dock.Right); DockPanel.SetDock(tile, Dock.Left);
+            items.Add(head);
+
             if (e is VoiceoverEvent take)
             {
-                items.Add(Ui.Text($"{take.TakeLength.TotalSeconds:0.0} s of new speech at {TimeText.Format(take.Start)}." + (take.SlowedPicture ? " The picture is slowed down here to fit it." : ""), 12, color: Ui.Dim));
-                items.Add(Ui.Slider("Volume", take.Volume * 100, 0, 400, v => $"{v:0}%", v => Change<VoiceoverEvent>(take.Id, x => x with { Volume = Math.Round(v) / 100 }, "take")));
+                items.Add(Ui.Text($"{take.TakeLength.TotalSeconds:0.0} s of new speech at {TimeText.Format(take.Start)}." + (take.SlowedPicture ? " The picture slows down here to fit it." : ""), 12, color: Ui.Dim));
+                items.Add(Amount("Volume", take.Volume * 100, 0, 400, v => $"{v:0}%", v => Change<VoiceoverEvent>(take.Id, x => x with { Volume = Math.Round(v) / 100 }, "take")));
                 items.Add(Ui.Button("Go back to the original voice", DeleteSelected, "Delete key"));
                 return;
             }
-            items.Add(Ui.Labeled(e is MarkerEvent ? "Time" : "Appears at", Ui.Field(TimeText.Format(e.Start), s =>
-            {
-                if (!TimeText.TryParse(s, out var t) || t >= p.Duration) return false;
-                Change<EditorEvent>(id, x => x is MarkerEvent ? x with { Start = t } : x.End - t is var left && left >= TimeSpan.FromSeconds(0.1) ? x with { Start = t, Duration = left } : x with { Start = t, Duration = Min(x.Duration, p.Duration - t) }, "start"); return true;
-            })));
-            if (e is not MarkerEvent) items.Add(Ui.Labeled("Disappears at", Ui.Field(TimeText.Format(e.End), s =>
-            {
-                if (!TimeText.TryParse(s, out var t) || _edit.Current.Events.First(x => x.Id == id).Start + TimeSpan.FromSeconds(0.1) > t) return false;
-                Change<EditorEvent>(id, x => x with { Duration = Min(t, p.Duration) - x.Start }, "end"); return true;
-            })));
         }
         switch (e)
         {
             case AnnotationEvent a:
-                void Style(params (AnnotationShape Shape, string Name)[] choices) => items.Insert(1, Ui.Labeled("Style", Ui.Choice(choices.Select(x => x.Name), choices.First(x => x.Shape == a.Shape).Name, v =>
+                if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle)
                 {
-                    Change<AnnotationEvent>(a.Id, x => x with { Shape = choices.First(y => y.Name == v).Shape }, "style"); Dispatcher.UIThread.Post(ShowInspector);
-                })));
-                if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle) Style((AnnotationShape.Rectangle, "Box"), (AnnotationShape.Circle, "Circle"));
-                if (a.IsRedaction) Style((AnnotationShape.Mask, "Cover completely"), (AnnotationShape.Blur, "Blur"), (AnnotationShape.Pixelate, "Pixelate"));
+                    items.Add(Caption("Shape"));
+                    items.Add(Tiles([(AnnotationShape.Rectangle, "Box", Swatch(a.Color, BoxStyle.Outline)), (AnnotationShape.Circle, "Circle", Swatch(a.Color, BoxStyle.Outline, true))], a.Shape,
+                        v => { Change<AnnotationEvent>(a.Id, x => x with { Shape = v }, "shape"); Dispatcher.UIThread.Post(ShowInspector); }));
+                    items.Add(Caption("Style"));
+                    var round = a.Shape == AnnotationShape.Circle;
+                    items.Add(Tiles([(BoxStyle.Outline, "Outline", Swatch(a.Color, BoxStyle.Outline, round)), (BoxStyle.Tinted, "Tinted", Swatch(a.Color, BoxStyle.Tinted, round)), (BoxStyle.Highlight, "Highlight", Swatch(a.Style == BoxStyle.Highlight ? a.Color : AppTheme.Highlight, BoxStyle.Highlight, round))], a.Style,
+                        v => { Change<AnnotationEvent>(a.Id, x => x with { Style = v, Color = v == BoxStyle.Highlight && x.Style != BoxStyle.Highlight ? AppTheme.Highlight : x.Color }, "style"); Dispatcher.UIThread.Post(ShowInspector); }));
+                }
+                if (a.IsRedaction)
+                {
+                    items.Add(Caption("Hide with"));
+                    items.Add(Tiles([(AnnotationShape.Mask, "Cover", (Control)Ui.Icon(Icons.Mask, 18)), (AnnotationShape.Blur, "Blur", Ui.Icon(Icons.Blur, 18)), (AnnotationShape.Pixelate, "Pixelate", Ui.Icon(Icons.Pixelate, 18))], a.Shape,
+                        v => { Change<AnnotationEvent>(a.Id, x => x with { Shape = v }, "style"); Dispatcher.UIThread.Post(ShowInspector); }));
+                }
                 if (a.Shape is AnnotationShape.Text or AnnotationShape.Step)
                 {
-                    var box = new TextBox { Text = a.Text, AcceptsReturn = a.Shape == AnnotationShape.Text };
+                    var box = new TextBox { Text = a.Text, AcceptsReturn = a.Shape == AnnotationShape.Text, TextWrapping = TextWrapping.Wrap };
                     box.TextChanged += (_, _) => { if (box.Text != a.Text) Change<AnnotationEvent>(a.Id, x => x with { Text = box.Text }, "text"); };
-                    items.Add(Ui.Labeled(a.Shape == AnnotationShape.Text ? "Text" : "Number", box));
+                    items.Add(Caption(a.Shape == AnnotationShape.Text ? "Text" : "Number")); items.Add(box);
                 }
                 if (a.Shape is not (AnnotationShape.Blur or AnnotationShape.Pixelate or AnnotationShape.Spotlight))
                 {
-                    var swatches = new WrapPanel();
-                    foreach (var c in Colors)
+                    var swatches = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                    foreach (var c in a.Style == BoxStyle.Highlight ? [AppTheme.Highlight, .. AppTheme.Markup.Take(5)] : AppTheme.Markup)
                     {
-                        var b = new Button { Width = 28, Height = 28, Margin = new Thickness(0, 0, 5, 5), Background = new SolidColorBrush(Color.Parse(c)), BorderBrush = Brushes.White, BorderThickness = new Thickness(a.Color == c ? 2 : 0) };
-                        b.Click += (_, _) => { if (a.Shape != AnnotationShape.Mask) _color = c; Change<AnnotationEvent>(a.Id, x => x with { Color = c }, "color"); ShowInspector(); };
+                        var chosen = string.Equals(a.Color, c, StringComparison.OrdinalIgnoreCase);
+                        var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 22, Height = 22, Fill = new SolidColorBrush(Color.Parse(c)), Stroke = AppTheme.BorderStrong, StrokeThickness = 1 };
+                        var ring = new Border { Width = 30, Height = 30, CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(2), BorderBrush = chosen ? AppTheme.Text : Brushes.Transparent, Child = dot };
+                        var b = new Button { Classes = { "ghost" }, Width = 32, Height = 32, Padding = new Thickness(0), CornerRadius = new CornerRadius(16), Content = ring };
+                        Avalonia.Automation.AutomationProperties.SetName(b, "Colour " + c);
+                        b.Click += (_, _) => { if (a.Shape != AnnotationShape.Mask && a.Style != BoxStyle.Highlight) _color = c; Change<AnnotationEvent>(a.Id, x => x with { Color = c }, "color"); ShowInspector(); };
                         swatches.Children.Add(b);
                     }
-                    items.Add(Ui.Labeled("Colour", swatches));
+                    items.Add(Caption("Colour")); items.Add(new WrapPanel { Children = { swatches } });
                 }
-                if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle or AnnotationShape.Arrow)
-                    items.Add(Ui.Slider("Thickness", a.Thickness, 1, 24, v => $"{v:0}", v => Change<AnnotationEvent>(a.Id, x => x with { Thickness = Math.Round(v) }, "thickness")));
-                if (!a.IsRedaction) items.Add(Ui.Check("Fade in and out", a.Animate, v => Change<AnnotationEvent>(a.Id, x => x with { Animate = v }, "fade")));
-                if (a.Shape is AnnotationShape.Blur or AnnotationShape.Pixelate) items.Add(Ui.Text("For passwords or client data, use “Cover completely”: it removes the content completely. Check the whole time range, since it does not follow things that move.", 12, color: Ui.Dim));
+                if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle or AnnotationShape.Arrow && a.Style != BoxStyle.Highlight)
+                    items.Add(Amount("Thickness", a.Thickness, 1, 24, v => $"{v:0} px", v => Change<AnnotationEvent>(a.Id, x => x with { Thickness = Math.Round(v) }, "thickness")));
+                if (a.Shape is AnnotationShape.Blur or AnnotationShape.Pixelate) items.Add(Ui.Text("For passwords or client data, use Cover: it removes what’s underneath completely. Check the whole time range, since it doesn’t follow things that move.", 12, color: Ui.Dim));
                 break;
             case ZoomEvent z:
-                items.Add(Ui.Slider("Strength", z.Scale, 1.05, 6, v => $"{v:0.0}×", v => Change<ZoomEvent>(z.Id, x => x with { Scale = v, Automatic = false }, "scale")));
-                items.Add(Ui.Slider("Movement", z.EaseSeconds, 0.1, 2, v => $"{v:0.0} s", v => Change<ZoomEvent>(z.Id, x => x with { EaseSeconds = v, Automatic = false }, "ease")));
-                if (_cursor is { Count: > 0 }) items.Add(Ui.Check("Follow the pointer", z.FollowCursor, v => Change<ZoomEvent>(z.Id, x => x with { FollowCursor = v, Automatic = false }, "follow")));
-                items.Add(Ui.Text("Drag the outlined area on the picture to move it, or its corners to resize it.", 12, color: Ui.Dim));
+                items.Add(Amount("Strength", z.Scale, 1.05, 6, v => $"{v:0.0}×", v => Change<ZoomEvent>(z.Id, x => x with { Scale = v, Automatic = false }, "scale")));
+                items.Add(Amount("Movement", z.EaseSeconds, 0.1, 2, v => $"{v:0.0} s", v => Change<ZoomEvent>(z.Id, x => x with { EaseSeconds = v, Automatic = false }, "ease")));
+                if (_cursor is { Count: > 0 }) items.Add(Pair("Follow the pointer", Switch("Follow the pointer", z.FollowCursor, v => Change<ZoomEvent>(z.Id, x => x with { FollowCursor = v, Automatic = false }, "follow"))));
+                items.Add(Ui.Text("Drag the outlined area on the picture to move it, or its corners to resize it.", 12, color: Ui.Faint));
                 break;
             case MarkerEvent m:
                 var label = new TextBox { Text = m.Label }; label.TextChanged += (_, _) => { if (label.Text != m.Label) Change<MarkerEvent>(m.Id, x => x with { Label = label.Text ?? "" }, "label"); };
                 var notes = new TextBox { Text = m.Notes, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 }; notes.TextChanged += (_, _) => { if ((notes.Text ?? "") != (m.Notes ?? "")) Change<MarkerEvent>(m.Id, x => x with { Notes = notes.Text }, "notes"); };
-                items.Add(Ui.Labeled("Chapter title", label)); items.Add(Ui.Labeled("Instructions for the guide", notes));
-                if (Captions.SaidAt(p, m) is { Length: > 0 } said) items.Add(Ui.Button("Use what was said", () => { Change<MarkerEvent>(m.Id, x => x with { Notes = said }, "said"); ShowInspector(); }, said));
+                items.Add(Caption("Chapter title")); items.Add(label); items.Add(Caption("Step for the guide")); items.Add(notes);
+                if (Captions.SaidAt(p, m) is { Length: > 0 } said) { var use = Ui.Button("Use what was said", () => { Change<MarkerEvent>(m.Id, x => x with { Notes = said }, "said"); ShowInspector(); }, said); use.Classes.Add("small"); items.Add(use); }
                 break;
             case CaptionEvent c:
                 var words = new TextBox { Text = c.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80 }; words.TextChanged += (_, _) => { if (words.Text != c.Text) Change<CaptionEvent>(c.Id, x => x with { Text = words.Text ?? "" }, "caption"); };
-                items.Add(Ui.Labeled("Words", words));
-                items.Add(Ui.Button("Re-record this sentence…", () => RetakeAsync(c.Id), "The new take replaces the original voice"));
-                items.Add(Ui.Button("Cut this sentence", () => _edit.Apply(Timeline.RemoveRange(_edit.Current, c.Start, c.End)), "Removes it from the finished video"));
+                items.Add(Caption("Words")); items.Add(words);
+                items.Add(Ui.Row(Ui.Button("Re-record…", () => RetakeAsync(c.Id), "The new take replaces the original voice").With(Icons.Mic), Ui.Button("Cut", () => _edit.Apply(Timeline.RemoveRange(_edit.Current, c.Start, c.End)), "Remove it from the finished video").With(Icons.Cut)));
                 break;
         }
-        if (e is not null) { items.Add(Ui.Button("Delete", DeleteSelected, "Delete key").With(Icons.Trash).Quiet()); return; }
+        if (e is not null)
+        {
+            // Timing, and the fade, for everything that is shown for a while.
+            items.Add(Caption("Timing"));
+            Control Time(string label, TimeSpan value, Func<TimeSpan, bool> set)
+            {
+                var f = Ui.Field(TimeText.Format(value), s => TimeText.TryParse(s, out var t) && set(t));
+                f.FontFeatures = Ui.Digits;
+                return new StackPanel { Spacing = 4, Children = { new TextBlock { Text = label, FontSize = 12, Foreground = AppTheme.Text3 }, f } };
+            }
+            var id = e.Id;
+            var starts = Time(e is MarkerEvent ? "At" : "Starts", e.Start, t =>
+            {
+                if (t >= p.Duration) return false;
+                Change<EditorEvent>(id, x => x is MarkerEvent ? x with { Start = t } : x.End - t is var left && left >= TimeSpan.FromSeconds(0.1) ? x with { Start = t, Duration = left } : x with { Start = t, Duration = Min(x.Duration, p.Duration - t) }, "start"); return true;
+            });
+            var timing = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 10, Children = { starts } };
+            if (e is not MarkerEvent)
+            {
+                var ends = Time("Ends", e.End, t =>
+                {
+                    if (_edit.Current.Events.First(x => x.Id == id).Start + TimeSpan.FromSeconds(0.1) > t) return false;
+                    Change<EditorEvent>(id, x => x with { Duration = Min(t, p.Duration) - x.Start }, "end"); return true;
+                });
+                Grid.SetColumn(ends, 1); timing.Children.Add(ends);
+            }
+            items.Add(timing);
+            var here = Ui.Button("Set to playhead", () =>
+            {
+                var t = _player.Position;
+                Change<EditorEvent>(id, x => x with { Start = t, Duration = x is MarkerEvent ? x.Duration : Min(x.Duration, p.Duration - t) }, "here"); ShowInspector();
+            }, "Moves it so it starts where the playhead is, keeping its length");
+            here.Classes.Add("ghost"); here.Classes.Add("small"); here.HorizontalAlignment = HorizontalAlignment.Left;
+            items.Add(here);
+            if (e is AnnotationEvent { IsRedaction: false } fa)
+            {
+                items.Add(Caption("Fade"));
+                items.Add(Pair("Fade in and out", Switch("Fade in and out", fa.Animate, v => Change<AnnotationEvent>(fa.Id, x => x with { Animate = v }, "fade"))));
+            }
+            return;
+        }
 
         if (_timeline.SelectedClip is { } i && i < Timeline.ClipsOf(p).Count)
         {
             var clip = Timeline.ClipsOf(p)[i];
-            items.Add(Ui.Text(clip.Removed ? "Cut part" : "Part of the video", 17, true));
-            items.Add(Ui.Text($"{TimeText.Format(clip.Start)} to {TimeText.Format(clip.End)}", 12, color: Ui.Dim));
-            items.Add(Ui.Labeled("Speed", Ui.Choice(new[] { 0.5, 1, 1.25, 1.5, 2, 4, 8 }, clip.Speed, v => _edit.Apply(Timeline.Update(_edit.Current, i, c => c with { Speed = v })))));
+            items.Add(new TextBlock { Text = clip.Removed ? "Cut part" : "Part of the video", FontWeight = FontWeight.Bold, FontSize = 15 });
+            items.Add(Ui.Text($"{TimeText.Format(clip.Start)} to {TimeText.Format(clip.End)}", 12, color: Ui.Faint));
+            items.Add(Caption("Speed"));
+            items.Add(Ui.Choice(new[] { 0.5, 1, 1.25, 1.5, 2, 4, 8 }, clip.Speed, v => _edit.Apply(Timeline.Update(_edit.Current, i, c => c with { Speed = v }))));
             items.Add(Ui.Button(clip.Removed ? "Put back" : "Cut this part", DeleteSelected, "Delete key"));
             return;
         }
-        if (Captions.Of(p).Any()) items.Add(Ui.Check("Show captions in the video", p.BurnCaptions, v => _edit.Apply(_edit.Current with { BurnCaptions = v })));
-        if (p.Events.OfType<ClickEvent>().Any()) items.Add(Ui.Check("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v })));
+
+        // Nothing selected: the recording itself, and its sound.
+        items.Add(Caption("Recording"));
+        var title = Ui.Field(p.Title, t => { if (string.IsNullOrWhiteSpace(t)) return false; _fromInspector = true; try { _edit.Apply(_edit.Current with { Title = t.Trim() }, "title"); } finally { _fromInspector = false; } return true; });
+        items.Add(new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "Title", FontSize = 12, Foreground = AppTheme.Text3 }, title } });
+        var client = new Button { HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(11, 0),
+            Content = new DockPanel { Children = { Ui.Icon(Icons.Down, 14, AppTheme.Text3), new TextBlock { Text = string.IsNullOrWhiteSpace(p.Client) ? "No client" : p.Client, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeight.Normal } } } };
+        DockPanel.SetDock(((DockPanel)client.Content).Children[0], Dock.Right);
+        client.Flyout = new Flyout { Placement = PlacementMode.BottomEdgeAlignedLeft, Content = new ClientPicker(_main.Store, () => _edit.Current.Client, c => { client.Flyout?.Hide(); SetClient(c); }) };
+        items.Add(new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "Client", FontSize = 12, Foreground = AppTheme.Text3 }, client } });
+        var about = Ui.Field(p.Summary ?? "", t => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Summary = string.IsNullOrWhiteSpace(t) ? null : t.Trim() }, "summary"); } finally { _fromInspector = false; } return true; });
+        about.AcceptsReturn = true; about.TextWrapping = TextWrapping.Wrap; about.MinHeight = 64; about.Watermark = "A few sentences about the video. Goes at the top of the guide.";
+        items.Add(new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "Summary", FontSize = 12, Foreground = AppTheme.Text3 }, about } });
+        if (Captions.Of(p).Any()) items.Add(Pair("Show captions in the video", Switch("Show captions in the video", p.BurnCaptions, v => _edit.Apply(_edit.Current with { BurnCaptions = v }))));
+        if (p.Events.OfType<ClickEvent>().Any()) items.Add(Pair("Show mouse clicks", Switch("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v }))));
+
+        if (p.AudioTracks.Count > 0) items.Add(Caption("Audio"));
         for (var n = 0; n < p.AudioTracks.Count; n++)
         {
             var (t, k) = (p.AudioTracks[n], n);
-            var mute = Ui.Check("Mute", t.Muted, v => ChangeTrack(k, x => x with { Muted = v }, "mute"));
-            var name = new DockPanel(); DockPanel.SetDock(mute, Dock.Right); name.Children.Add(mute); name.Children.Add(Ui.Text(t.Kind == AudioKind.System ? "Computer sound" : t.Name, 15, true));
-            items.Add(name);
-            items.Add(Ui.Slider("Volume", t.Volume * 100, 0, 300, v => $"{v:0}%", v => ChangeTrack(k, x => x with { Volume = Math.Round(v) / 100 }, "volume")));
-            items.Add(Ui.Check("Reduce background noise", t.ReduceNoise, v => ChangeTrack(k, x => x with { ReduceNoise = v }, "noise")));
-            items.Add(Ui.Check("Even out loudness", t.Normalize, v => ChangeTrack(k, x => x with { Normalize = v }, "normal")));
-            items.Add(new Expander { Header = "Sound is early or late", HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = t.OffsetMilliseconds != 0,
-                Content = Ui.Slider("Move it by", t.OffsetMilliseconds, -500, 500, v => $"{v:+0;-0;0} ms", v => ChangeTrack(k, x => x with { OffsetMilliseconds = (int)v }, "offset")) });
+            var mute = new Button { Classes = { "ghost", "icon", "small" }, Content = Ui.Icon(t.Muted ? Icons.MicOff : Icons.Speaker, 15, t.Muted ? AppTheme.WarningText : AppTheme.Text2) };
+            ToolTip.SetTip(mute, t.Muted ? "Unmute" : "Mute"); Avalonia.Automation.AutomationProperties.SetName(mute, t.Muted ? "Unmute" : "Mute");
+            mute.Click += (_, _) => { ChangeTrack(k, x => x with { Muted = !x.Muted }, "mute"); ShowInspector(); };
+            var name = new DockPanel { Children = { mute, new TextBlock { Text = t.Kind == AudioKind.System ? "Computer sound" : "Microphone", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } };
+            DockPanel.SetDock(mute, Dock.Right);
+            var card = new StackPanel { Spacing = 8, Children =
+            {
+                name,
+                Amount("Volume", t.Volume * 100, 0, 300, v => t.Muted ? "Muted" : $"{v:0}%", v => ChangeTrack(k, x => x with { Volume = Math.Round(v) / 100 }, "volume")),
+                Pair("Noise reduction", Switch("Noise reduction", t.ReduceNoise, v => ChangeTrack(k, x => x with { ReduceNoise = v }, "noise"))),
+                Pair("Even out loudness", Switch("Even out loudness", t.Normalize, v => ChangeTrack(k, x => x with { Normalize = v }, "normal"))),
+                new Expander { Header = "Sound is early or late", HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = t.OffsetMilliseconds != 0,
+                    Content = Amount("Move it by", t.OffsetMilliseconds, -500, 500, v => $"{v:+0;-0;0} ms", v => ChangeTrack(k, x => x with { OffsetMilliseconds = (int)v }, "offset")) },
+            } };
+            card.Opacity = t.Muted ? 0.75 : 1;
+            items.Add(new Border { Classes = { "panel" }, Padding = new Thickness(14, 10), Child = card });
         }
-        var about = Ui.Field(p.Summary ?? "", t => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Summary = string.IsNullOrWhiteSpace(t) ? null : t.Trim() }, "summary"); } finally { _fromInspector = false; } return true; });
-        about.AcceptsReturn = true; about.TextWrapping = TextWrapping.Wrap; about.MinHeight = 70; about.Watermark = "A few sentences about the video. Goes at the top of the guide.";
-        items.Add(Ui.Labeled("Summary", about));
-        items.Add(Ui.Labeled("Client name, used in lists and transcripts", Ui.Field(p.Client ?? "", s => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Client = s.Trim() }); } finally { _fromInspector = false; } return true; })));
     }
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 

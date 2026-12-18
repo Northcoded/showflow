@@ -128,7 +128,10 @@ Client name and duplicating projects: **partial**. Workspaces, presets, branding
 | Glass on home and settings where the system supports it (Windows 11); solid elsewhere and in the editor | Built; needs a look on Windows 11 |
 | Windows: the app draws its own title bar | Built; needs a look on Windows |
 | Region recording, live microphone level, global Ctrl+Shift+R outside the app, camera bubble, taskbar and tray controls, first-run screens, guide as PDF or Word, changing shortcuts | Pending |
-| Editor restyle, recording bar and countdown, Linux share explainer, crash recovery dialog, export dialog tabs | Next |
+| Editor: 52 px top bar with client chip and Saved, 64 px tool rail, picture with play, time, speed and captions switch, timeline toolbar (Split, Cut, Marker, Add, zoom, Fit), timeline in the design's colours, 340 px side panel with Details first | Done, checked by screenshots |
+| Details panel: shape, Outline / Tinted / Highlight styles (new, also in exports), colour swatches, thickness, timing with Set to playhead, fade switch; nothing selected shows title, client picker, summary and audio cards | Done; box styles unit tested |
+| Client picker with search, recent clients and No client | Done |
+| Transcript panel restyle, Polish / Transcribe / Export dialogs, recording bar and countdown, Linux share explainer, crash recovery dialog | Next |
 
 ## Housekeeping
 

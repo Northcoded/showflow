@@ -146,8 +146,18 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         using var fill = new SKPaint { IsAntialias = true, Color = color };
         switch (a.Shape)
         {
-            case AnnotationShape.Rectangle: canvas.DrawRoundRect(r, line, line, stroke); break;
-            case AnnotationShape.Circle: canvas.DrawOval(r, stroke); break;
+            case AnnotationShape.Rectangle or AnnotationShape.Circle:
+                void Draw(SKPaint paint) { if (a.Shape == AnnotationShape.Circle) canvas.DrawOval(r, paint); else canvas.DrawRoundRect(r, line, line, paint); }
+                if (a.Style == BoxStyle.Highlight)
+                {
+                    // A highlighter: see-through colour laid over the picture, no outline.
+                    using var marker = new SKPaint { IsAntialias = true, Color = color.WithAlpha((byte)(opacity * 0.38)), BlendMode = SKBlendMode.Multiply };
+                    Draw(marker);
+                    break;
+                }
+                if (a.Style == BoxStyle.Tinted) { using var tint = new SKPaint { IsAntialias = true, Color = color.WithAlpha((byte)(opacity * 0.16)) }; Draw(tint); }
+                Draw(stroke);
+                break;
             case AnnotationShape.Arrow:
                 var from = new SKPoint((float)(a.X * w), (float)(a.Y * h));
                 var to = new SKPoint((float)((a.X + a.Width) * w), (float)((a.Y + a.Height) * h));

@@ -93,6 +93,21 @@ public class MediaTests
     }
 
     [Fact]
+    public void BoxStylesFillTheInsideOrNot()
+    {
+        var box = new AnnotationEvent { Start = S(0), Duration = S(5), X = 0.25, Y = 0.25, Width = 0.5, Height = 0.5, Color = "#FF0000", Thickness = 20, Animate = false };
+        using var outline = Render(box, 1);
+        using var tinted = Render(box with { Style = BoxStyle.Tinted }, 1);
+        using var marker = Render(box with { Style = BoxStyle.Highlight }, 1);
+        // The middle of an outline shows the picture untouched; a tinted box reddens it; a highlighter colours it but keeps the text readable.
+        Assert.True(outline.GetPixel(160, 90) is var o && (o == SKColors.Black || o == SKColors.White));
+        var t = tinted.GetPixel(161, 90); Assert.True(t.Red > t.Green + 20);
+        var m1 = marker.GetPixel(160, 90); var m2 = marker.GetPixel(161, 90);
+        Assert.True(Math.Abs(m1.Green - m2.Green) > 100, "the text under a highlighter stays readable");
+        Assert.True(marker.GetPixel(80, 90) is var edge && (edge.Red != 255 || edge.Green != 0), "a highlighter has no outline");
+    }
+
+    [Fact]
     public void SilencesLeaveAMarginAroundSpeech()
     {
         var peaks = new float[500]; // 10 s

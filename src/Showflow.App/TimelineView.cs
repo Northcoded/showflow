@@ -106,26 +106,31 @@ internal sealed class TimelineView : Control
 
     private static FormattedText Write(string s, double size, IBrush brush) => new(s, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Face, size, brush);
     private static readonly Typeface Face = new("avares://Showflow.App/Fonts#Figtree", weight: FontWeight.Medium);
-    private static readonly IBrush Back = new SolidColorBrush(Color.Parse("#2A2A2C")), Lane = new SolidColorBrush(Color.Parse("#1F1F21")), Wave = new SolidColorBrush(Color.Parse("#8FB3C4")),
-        ZoomBrush = new SolidColorBrush(Color.Parse("#B9631A")), CutBrush = new SolidColorBrush(Color.FromArgb(205, 31, 31, 33)), TakeBrush = new SolidColorBrush(Color.Parse("#4F7F94")), CaptionBrush = new SolidColorBrush(Color.Parse("#47545C")), MarkerBrush = new SolidColorBrush(Color.Parse("#FF8A1F"));
+    // Colours from the design: green sound, purple zooms, markup in its own colour, amber chapter flags.
+    private static IBrush Back => AppTheme.Window;
+    private static IBrush Lane => AppTheme.Surface1;
+    private static readonly IBrush Wave = new SolidColorBrush(Color.Parse("#30B356")), WaveLane = new SolidColorBrush(Color.Parse("#30B356"), 0.09),
+        ZoomBrush = new SolidColorBrush(Color.Parse(AppTheme.Zoom), 0.32), ZoomEdge = new SolidColorBrush(Color.Parse(AppTheme.Zoom)),
+        CutBrush = new SolidColorBrush(Color.FromArgb(205, 14, 14, 16)), TakeBrush = new SolidColorBrush(Color.Parse("#3B82F6"), 0.35), MarkerBrush = new SolidColorBrush(Color.Parse("#FFB020"));
+    private static IBrush CaptionBrush => AppTheme.Surface3;
 
     public override void Render(DrawingContext c)
     {
         var p = _edit.Current; var width = Bounds.Width;
         var (items, video, captionTop, zoomTop, noteTop, bottom) = Arrange();
         c.FillRectangle(Back, new Rect(Bounds.Size));
-        void Name(string s, double y) => c.DrawText(Write(s, 12, Ui.Dim), new Point(16, y));
-        Name("Video", video + 14); if (p.Events.Any(e => e is MarkerEvent)) Name("Markers", Ruler + 2); if (p.Events.Any(e => e is ZoomEvent)) Name("Zooms", zoomTop + 3); if (p.Events.Any(e => e is AnnotationEvent)) Name("Markup", noteTop + 3); if (p.Events.Any(e => e is CaptionEvent)) Name("Captions", captionTop + 3); if (p.Events.Any(e => e is VoiceoverEvent)) Name("New takes", zoomTop - Row - Gap + 3);
-        for (var i = 0; i < p.AudioTracks.Count; i++) Name(p.AudioTracks[i].Kind == AudioKind.System ? "Computer" : p.AudioTracks[i].Name is { Length: > 12 } n ? n[..11] + "…" : p.AudioTracks[i].Name, video + Video + Gap + i * (Sound + Gap) + 9);
+        void Name(string s, double y) => c.DrawText(Write(s, 12, AppTheme.Text3), new Point(14, y));
+        Name("Video", video + 14); if (p.Events.Any(e => e is MarkerEvent)) Name("Markers", Ruler + 2); if (p.Events.Any(e => e is ZoomEvent)) Name("Zoom", zoomTop + 3); if (p.Events.Any(e => e is AnnotationEvent)) Name("Markup", noteTop + 3); if (p.Events.Any(e => e is CaptionEvent)) Name("Captions", captionTop + 3); if (p.Events.Any(e => e is VoiceoverEvent)) Name("New takes", zoomTop - Row - Gap + 3);
+        for (var i = 0; i < p.AudioTracks.Count; i++) Name(p.AudioTracks[i].Kind == AudioKind.System ? "Computer" : "Mic", video + Video + Gap + i * (Sound + Gap) + 9);
 
         using var clip = c.PushClip(new Rect(Label - 7, 0, Math.Max(0, width - Label + 7), Math.Max(bottom, Bounds.Height)));
         double from = _scroll, to = _scroll + (width - Label) / Scale;
         var step = new[] { 0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600 }.FirstOrDefault(s => s * Scale >= 64, 3600);
         for (var s = Math.Floor(from / step) * step; s <= Math.Min(to, Length); s += step)
         {
-            c.DrawLine(new Pen(Ui.Dim, 1), new Point(X(s), Ruler - 6), new Point(X(s), Ruler));
+            c.DrawLine(new Pen(AppTheme.Text3, 1), new Point(X(s), Ruler - 6), new Point(X(s), Ruler));
             var t = TimeSpan.FromSeconds(s);
-            c.DrawText(Write(step < 1 ? TimeText.Format(t) : t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss"), 10, Ui.Dim), new Point(X(s) + 3, 2));
+            c.DrawText(Write(step < 1 ? TimeText.Format(t) : t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss"), 10, AppTheme.Text3), new Point(X(s) + 3, 2));
         }
         double x0 = X(0), x1 = X(Length);
         var track = new Rect(x0, video, x1 - x0, Video);
@@ -140,7 +145,7 @@ internal sealed class TimelineView : Control
         for (var i = 0; i < p.AudioTracks.Count; i++)
         {
             var a = p.AudioTracks[i]; var top = video + Video + Gap + i * (Sound + Gap);
-            c.FillRectangle(Lane, new Rect(x0, top, x1 - x0, Sound));
+            c.FillRectangle(WaveLane, new Rect(x0, top, x1 - x0, Sound));
             if (!_waves.TryGetValue(a.StreamIndex, out var peaks) || peaks.Length == 0) continue;
             var gain = a.Muted ? 0 : a.Volume;
             for (var x = Math.Max(x0, Label); x < Math.Min(x1, width); x += 2)
@@ -157,26 +162,28 @@ internal sealed class TimelineView : Control
             var k = clips[i]; var r = new Rect(X(k.Start), video, Math.Max(1, k.Length.TotalSeconds * Scale), Video);
             if (k.Removed) { c.FillRectangle(CutBrush, new Rect(r.X, video, r.Width, zoomTop - video - Gap)); if (r.Width > 34) c.DrawText(Write("Cut", 11, Ui.Dim), new Point(r.X + 6, video + 15)); }
             if (Math.Abs(k.Speed - 1) > 0.01 && r.Width > 30) c.DrawText(Write($"{k.Speed:0.##}×", 12, Brushes.White), new Point(r.X + 6, video + 4));
-            c.DrawRectangle(new Pen(SelectedClip == i ? Brushes.White : Brushes.Black, SelectedClip == i ? 2 : 1), r.Deflate(0.5));
+            c.DrawRectangle(null, new Pen(SelectedClip == i ? AppTheme.Selection : Back, 2), r.Deflate(SelectedClip == i ? 1 : 0.5), 3, 3);
         }
         foreach (var (e, b) in items)
         {
             if (b.Right < Label - 7 || b.X > width) continue;
-            var outline = e.Id == Selected ? new Pen(Brushes.White, 2) : null;
+            var outline = e.Id == Selected ? new Pen(AppTheme.Text, 1.5) : null;
             if (e is MarkerEvent)
             {
                 var g = new StreamGeometry(); using (var o = g.Open()) { o.BeginFigure(new(b.X, b.Y + 2), true); o.LineTo(new(b.Right, b.Y + 2)); o.LineTo(new(b.Center.X, b.Bottom)); o.EndFigure(true); }
                 c.DrawGeometry(MarkerBrush, outline, g);
                 continue;
             }
-            var brush = e is AnnotationEvent a && Color.TryParse(a.Color, out var col) ? new SolidColorBrush(col, 0.75) : e is VoiceoverEvent ? TakeBrush : e is CaptionEvent k2 ? (Timeline.IsRemoved(p, k2.Start + k2.Duration / 2) ? Lane : CaptionBrush) : ZoomBrush;
-            c.DrawRectangle(brush, outline, b, 5, 5);
+            var colour = e is AnnotationEvent a && Color.TryParse(a.Color, out var col) && a.Color != "#111111" ? col : (Color?)null;
+            var brush = colour is { } m ? new SolidColorBrush(m, 0.28) : e is AnnotationEvent ? CaptionBrush : e is VoiceoverEvent ? TakeBrush : e is CaptionEvent k2 ? (Timeline.IsRemoved(p, k2.Start + k2.Duration / 2) ? Lane : CaptionBrush) : ZoomBrush;
+            var edge = outline ?? (colour is { } m2 ? new Pen(new SolidColorBrush(m2, 0.8), 1) : e is ZoomEvent ? new Pen(ZoomEdge, 1) : null);
+            c.DrawRectangle(brush, edge, b, 4, 4);
             var text = e is AnnotationEvent n ? (n.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Mask => "Cover", var other => other.ToString() }) + (n.Text is { Length: > 0 } ? ": " + n.Text.ReplaceLineEndings(" ") : "") : e is ZoomEvent z ? $"{z.Scale:0.0}×{(z.Automatic ? " auto" : "")}" : e is VoiceoverEvent ? "New take" : e is CaptionEvent said ? said.Text.ReplaceLineEndings(" ") : "";
-            if (b.Width > 30) using (c.PushClip(b.Deflate(2))) c.DrawText(Write(text, 11, Brushes.White), new Point(b.X + 6, b.Y + 3));
+            if (b.Width > 30) using (c.PushClip(b.Deflate(2))) c.DrawText(Write(text, 11, e is CaptionEvent ? AppTheme.Text2 : AppTheme.Text), new Point(b.X + 6, b.Y + 3));
         }
         var px = X(Position);
-        c.DrawLine(new Pen(Brushes.White, 2), new Point(px, 0), new Point(px, Math.Max(bottom, Bounds.Height)));
-        c.DrawEllipse(Brushes.White, null, new Point(px, 7), 7, 7);
+        c.DrawLine(new Pen(AppTheme.Text, 1.5), new Point(px, 0), new Point(px, Math.Max(bottom, Bounds.Height)));
+        c.DrawEllipse(AppTheme.Text, null, new Point(px, 7), 6, 6);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs a)

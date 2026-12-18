@@ -153,8 +153,11 @@ public sealed record AnnotationEvent : EditorEvent
     public double Thickness { get; init; } = 6;
     public string? Text { get; init; }
     public bool Animate { get; init; } = true;
+    /// <summary>For boxes and circles: an outline, an outline with a light fill, or a highlighter fill.</summary>
+    public BoxStyle Style { get; init; }
     [JsonIgnore] public bool IsRedaction => Shape is AnnotationShape.Blur or AnnotationShape.Pixelate or AnnotationShape.Mask;
 }
+public enum BoxStyle { Outline, Tinted, Highlight }
 public enum AnnotationShape { Rectangle, Circle, Arrow, Text, Spotlight, Blur, Step, Pixelate, Mask }
 
 /// <summary>Pointer position, normalized to the recorded area.</summary>
