@@ -42,3 +42,17 @@ public class ZoomPreviewTests
         Assert.True(PreviewPlayerSizes.Play(1920, 1080).Height == 1080 && PreviewPlayerSizes.Play(3840, 2160).Height == 1440 && PreviewPlayerSizes.Play(1280, 720).Height == 720);
     }
 }
+
+public class SharpZoomTests
+{
+    [Theory]
+    [InlineData(3840, 2160, 2.0)]
+    [InlineData(2560, 1440, 1.33)]
+    [InlineData(1920, 1080, 1.0)]
+    public void SharpZoomIsTheRecordingOverTheVideo(int w, int h, double expected) =>
+        Assert.Equal(expected, Framing.SharpZoom(new RecordingProject { Width = w, Height = h }), 2);
+
+    [Fact]
+    public void PaddingLeavesRoomForMoreZoom() =>
+        Assert.True(Framing.SharpZoom(new RecordingProject { Width = 3840, Height = 2160, Frame = new() { Backdrop = Backdrop.Wallpaper, Padding = 0.1 } }) > 2.3);
+}

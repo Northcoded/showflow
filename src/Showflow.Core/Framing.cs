@@ -43,4 +43,15 @@ public static class Framing
         double w = p.Width * s, h = p.Height * s;
         return new((width - w) / 2, (height - h) / 2, w, h);
     }
+
+    /// <summary>
+    /// How far a zoom can go before it runs out of recorded pixels in a video of this height: a 4K recording in a
+    /// 1080p video is sharp up to 2×; a 1080p recording only at 1×. Beyond this every zoom has to enlarge, so it gets softer.
+    /// </summary>
+    public static double SharpZoom(RecordingProject p, int videoHeight = 1080)
+    {
+        if (p.Height <= 0) return 1;
+        var (w, h) = Size(p, videoHeight);
+        return Math.Max(1, p.Height / Content(p, w, h).Height);
+    }
 }

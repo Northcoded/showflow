@@ -703,6 +703,11 @@ internal sealed class EditorView : UserControl
                 break;
             case ZoomEvent z:
                 items.Add(Amount("Strength", z.Scale, 1.05, 6, v => $"{v:0.0}×", v => Change<ZoomEvent>(z.Id, x => x with { Scale = v, Automatic = false }, "scale")));
+                var sharp = Framing.SharpZoom(_edit.Current);
+                items.Add(Ui.Text(z.Scale <= sharp + 0.05
+                    ? $"Pin-sharp in a 1080p video: this recording has the pixels for up to {sharp:0.0}×."
+                    : sharp < 1.2 ? $"This recording is {_edit.Current.Height}p, so in a 1080p video every zoom enlarges it and gets a little soft. The less zoom, the sharper. Recording a bigger screen helps."
+                    : $"Softer above {sharp:0.0}×: past that this recording has no more detail, so it’s enlarged. Pick {sharp:0.0}× or less for pin-sharp text.", 12, color: z.Scale <= sharp + 0.05 ? Ui.Faint : Ui.Dim));
                 items.Add(Amount("Movement", z.EaseSeconds, 0.1, 2, v => $"{v:0.0} s", v => Change<ZoomEvent>(z.Id, x => x with { EaseSeconds = v, Automatic = false }, "ease")));
                 if (_cursor is { Count: > 0 }) items.Add(Pair("Follow the pointer", Switch("Follow the pointer", z.FollowCursor, v => Change<ZoomEvent>(z.Id, x => x with { FollowCursor = v, Automatic = false }, "follow"))));
                 items.Add(Ui.Text("Drag the outlined area on the picture to move it, or its corners to resize it.", 12, color: Ui.Faint));
