@@ -267,14 +267,36 @@ internal sealed class EditorView : UserControl
         var words = Offer("Write a transcript", voice is null ? "This recording has no sound." : captioned ? "Already done. Tick to do it again." : model.IsHere ? "For captions, guides and cutting by words." : $"Downloads a {model.Megabytes} MB speech model first, once.", voice is not null, !captioned);
         var ai = Offer("Name it, add chapters and a summary", voice is null ? "This recording has no sound." : AssistantPanel.Ready ? $"Written from the transcript by {AppSettings.Current.AssistantModel} on your Ollama." : "Turn on the AI helper on the main screen to use this.",
             voice is not null && AssistantPanel.Ready, p.Title == new RecordingProject().Title || !p.Events.OfType<MarkerEvent>().Any());
-        if (!await Choose("Polish this video", "Polish", pauses, sound, zooms, words, ai, Ui.Text("Your original recording is never changed, and one undo brings everything back.", 13, color: Ui.Dim))) return;
+        var secrets = Offer("Cover private details", TextFinder.IsReady ? "Reads the screen for emails, phone and card numbers, and covers them. Takes a little while." : $"Downloads a {TextFinder.Megabytes} MB text model first, once. Reads the screen for emails, phone and card numbers, and covers them.", true, false);
+        if (!await Choose("Polish this video", "Polish", pauses, sound, zooms, words, ai, secrets, Ui.Text("Your original recording is never changed, and one undo brings everything back.", 13, color: Ui.Dim))) return;
         List<CaptionEvent>? found = null;
         if (words.IsChecked == true)
         {
             if (!model.IsHere) await Dialogs.Progress(this, "Getting the speech model", (progress, ct) => Transcriber.DownloadAsync(model, progress, ct));
             await Dialogs.Progress(this, "Writing the transcript", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, voice!.StreamIndex, model, AppSettings.Current.Language, new WordList(AppSettings.Current.Words, p.Client), progress, ct));
         }
+        List<PrivateFind>? spotted = null;
+        if (secrets.IsChecked == true)
+        {
+            try
+            {
+                if (!TextFinder.IsReady) await Dialogs.Progress(this, "Getting the text model", (progress, ct) => TextFinder.DownloadAsync(progress, ct));
+                await Dialogs.Progress(this, "Looking for private details", async (progress, ct) => spotted = await PrivateText.ScanAsync(_file, p, progress, ct));
+            }
+            catch (OperationCanceledException) { }
+            catch (MediaException e) { await Dialogs.Message(this, "Private details couldn’t be checked", e.Message); }
+        }
         var q = _edit.Current; var done = new List<string>();
+        if (spotted is not null)
+        {
+            var covers = PrivateText.Covers(q, spotted);
+            if (covers.Count > 0)
+            {
+                q = q with { Events = [.. q.Events, .. covers] };
+                done.Add($"covered {covers.Count} private detail{(covers.Count == 1 ? "" : "s")} ({string.Join(", ", covers.GroupBy(c => c.Text).Select(g => $"{g.Count()} {g.Key!.ToLowerInvariant()}{(g.Count() == 1 ? "" : "s")}"))})");
+            }
+            else done.Add("found nothing private on screen");
+        }
         if (found is { Count: > 0 }) { q = q with { Events = [.. q.Events.Where(e => e is not CaptionEvent), .. KeepRetakenWords(q, found)] }; done.Add("wrote the transcript"); }
         if (pauses.IsChecked == true && voice is not null)
         {
@@ -706,6 +728,7 @@ internal sealed class EditorView : UserControl
                 }
                 if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle or AnnotationShape.Arrow && a.Style != BoxStyle.Highlight)
                     items.Add(Amount("Thickness", a.Thickness, 1, 24, v => $"{v:0} px", v => Change<AnnotationEvent>(a.Id, x => x with { Thickness = Math.Round(v) }, "thickness")));
+                if (a.IsRedaction && !string.IsNullOrEmpty(a.Text)) items.Add(Ui.Text($"Found by reading the screen: {a.Text.ToLowerInvariant()}. Play through it to check: anything that scrolls or moves may need a bigger box or more time.", 12, color: Ui.Dim));
                 if (a.Shape is AnnotationShape.Blur or AnnotationShape.Pixelate) items.Add(Ui.Text("For passwords or client data, use Cover: it removes what’s underneath completely. Check the whole time range, since it doesn’t follow things that move.", 12, color: Ui.Dim));
                 break;
             case ZoomEvent z:

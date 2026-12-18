@@ -304,6 +304,47 @@ public static class SelfTest
         return failures == 0 ? 0 : 1;
     }
 
+    /// <summary>Downloads the text models and finds an email in a short video, inside the packaged app.</summary>
+    public static async Task<int> RunTextAsync(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var log = new StringWriter(); var failures = 0;
+        void Say(string s) { Console.WriteLine(s); log.WriteLine(s); }
+        void Check(bool ok, string what) { Say($"{(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) failures++; }
+        try
+        {
+            await TextFinder.DownloadAsync();
+            Check(TextFinder.IsReady, $"the text models download and are verified ({TextFinder.Megabytes} MB)");
+            var still = Path.Combine(folder, "still.png");
+            using (var bitmap = new SKBitmap(new SKImageInfo(1280, 720, SKColorType.Bgra8888, SKAlphaType.Opaque)))
+            {
+                using (var c = new SKCanvas(bitmap))
+                using (var paint = new SKPaint { Color = new SKColor(30, 30, 30), TextSize = 26, IsAntialias = true, Typeface = SKTypeface.FromFamilyName("Arial") ?? SKTypeface.Default })
+                { c.Clear(new SKColor(245, 245, 245)); c.DrawText("Account owner: mike.smith@example.org", 300, 400, paint); c.DrawText("Phone: 613-555-0142", 300, 500, paint); }
+                await using var f = File.Create(still); bitmap.Encode(f, SKEncodedImageFormat.Png, 100);
+            }
+            var video = Path.Combine(folder, "text.mp4");
+            await FFmpeg.RunAsync(["-y", "-loop", "1", "-i", still, "-t", "4", "-r", "30", "-pix_fmt", "yuv420p", "-c:v", "libx264", video]);
+            using (var reader = new ScreenTextReader())
+            using (var picture = SKBitmap.Decode(still).Copy(SKColorType.Bgra8888))
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                var lines = reader.Read(picture);
+                Say($"      read {lines.Count} lines in {clock.ElapsedMilliseconds} ms: {string.Join(" | ", lines.Select(l => l.Text))}");
+                Check(lines.Any(l => l.Text.Contains("mike.smith@example.org")), "it reads text on screen");
+            }
+            var p = new RecordingProject { Width = 1280, Height = 720, Duration = TimeSpan.FromSeconds(4) };
+            var finds = await PrivateText.ScanAsync(video, p);
+            Say($"      found: {string.Join(", ", finds.Select(x => $"{x.Kind} {x.Start.TotalSeconds:0.0}–{x.End.TotalSeconds:0.0} s"))}");
+            Check(finds.Count(x => x.Kind == "Email address") == 1 && finds.Count(x => x.Kind == "Phone number") == 1, "it finds the email and the phone number once each");
+            Check(finds.All(x => x.Start == TimeSpan.Zero && x.End == p.Duration), "they stay covered the whole time they show");
+        }
+        catch (Exception e) { Say("FAIL  " + e); failures++; }
+        Say(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECKS FAILED");
+        await File.WriteAllTextAsync(Path.Combine(folder, "self-test.log"), log.ToString());
+        return failures == 0 ? 0 : 1;
+    }
+
     public static async Task<int> RunSpeechAsync(string folder, string speech)
     {
         Directory.CreateDirectory(folder);

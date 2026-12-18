@@ -49,6 +49,13 @@ jobs:
           if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'TIMED OUT' }
           Get-Content C:\clean\speech\self-test.log
           exit $p.ExitCode
+      - name: Find private text with the packaged EXE
+        shell: pwsh
+        run: |
+          $p = Start-Process C:\clean\Showflow.exe -ArgumentList '--self-test-text','C:\clean\text' -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host 'TIMED OUT' }
+          Get-Content C:\clean\text\self-test.log
+          exit $p.ExitCode
       - name: The window opens
         shell: pwsh
         run: |
@@ -100,6 +107,8 @@ jobs:
         run: XDG_SESSION_TYPE=wayland timeout 300 tests/linux/with-pipewire.sh "$PWD/squashfs-root/AppRun" --self-test pipewire --audio
       - name: Transcribe real speech
         run: squashfs-root/AppRun --self-test-speech speech tests/media/speech.wav
+      - name: Find private text
+        run: timeout 300 squashfs-root/AppRun --self-test-text text
       - name: Install Ollama with a small model
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
