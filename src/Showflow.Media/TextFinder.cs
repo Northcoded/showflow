@@ -271,7 +271,7 @@ public static partial class PrivateText
             {
                 var look = Thumbnail(raw, p.Width, p.Height);
                 // A screen that hasn't changed since the last look has the same text: no need to read it again.
-                if (lastLook is null || Difference(look, lastLook) > 0.4)
+                if (lastLook is null || Changed(look, lastLook))
                     lastLines = await Task.Run(() =>
                     {
                         using var bitmap = new SKBitmap(new SKImageInfo(p.Width, p.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
@@ -318,10 +318,10 @@ public static partial class PrivateText
             .ToList();
     }
 
-    /// <summary>A 160-wide grey copy, enough to tell whether anything on screen changed.</summary>
-    private static byte[] Thumbnail(byte[] bgra, int w, int h)
+    /// <summary>A 480-wide grey copy, enough to tell whether anything on screen changed, even one line of text.</summary>
+    internal static byte[] Thumbnail(byte[] bgra, int w, int h)
     {
-        int tw = 160, th = Math.Max(1, h * 160 / w);
+        int tw = Math.Min(480, w), th = Math.Max(1, h * tw / w);
         var t = new byte[tw * th];
         for (var y = 0; y < th; y++)
             for (var x = 0; x < tw; x++)
@@ -332,12 +332,17 @@ public static partial class PrivateText
         return t;
     }
 
-    private static double Difference(byte[] a, byte[] b)
+    /// <summary>
+    /// Whether the screen changed between two looks. Any few clearly changed spots count, not an average: a new line of
+    /// text is a tiny part of the screen, and missing it could leave something private uncovered.
+    /// </summary>
+    internal static bool Changed(byte[] a, byte[] b)
     {
-        if (a.Length != b.Length) return 255;
-        long sum = 0;
-        for (var i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - b[i]);
-        return (double)sum / a.Length;
+        if (a.Length != b.Length) return true;
+        var changed = 0;
+        for (var i = 0; i < a.Length; i++)
+            if (Math.Abs(a[i] - b[i]) > 24 && ++changed >= 3) return true;
+        return false;
     }
 
     private static double Overlap(PrivateFind a, PrivateFind b)

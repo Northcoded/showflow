@@ -35,7 +35,8 @@ internal sealed class EditorView : UserControl
     private readonly ScrollViewer _inspectorScroll;
     private readonly TranscriptView _transcript;
     private readonly ContentControl _side = new();
-    private readonly Button _details, _words;
+    private readonly Button _details, _words, _findTab;
+    private readonly FindView _find;
     private readonly TextBlock _time = Ui.Text("", 14, true), _length = Ui.Text("", 13, color: Ui.Dim), _saved = Ui.Text("", 13, color: Ui.Dim), _tip = Ui.Text("", 14, color: Ui.Dim);
     private readonly Button _play, _undo, _redo;
     private readonly DispatcherTimer _autosave;
@@ -61,7 +62,11 @@ internal sealed class EditorView : UserControl
         _inspectorScroll = new ScrollViewer { Content = _inspector };
         _transcript = new TranscriptView(_edit);
         _details = Ui.Button("Details", () => ShowSide(false)); _words = Ui.Button("Transcript", () => ShowSide(true), "Read, correct and cut the video by its words");
-        _details.Classes.Add("tab"); _words.Classes.Add("tab");
+        _find = new FindView(_edit, _file);
+        _findTab = Ui.Button("Find", ShowFind, "Find words said or shown on screen (Ctrl+F)");
+        _details.Classes.Add("tab"); _words.Classes.Add("tab"); _findTab.Classes.Add("tab");
+        _find.Go += t => _ = SeekAsync(t);
+        _find.ReadScreenRequested += () => Ui.Guard(_find, ReadScreenAsync);
         _transcript.Go += t => _ = SeekAsync(t);
         _transcript.TranscribeRequested += () => _ = Ui.Guard(_transcript, TranscribeAsync);
         _transcript.AssistRequested += () => _ = Ui.Guard(_transcript, WriteWithAssistantAsync);
@@ -237,17 +242,40 @@ internal sealed class EditorView : UserControl
 
     private Control SidePanel()
     {
-        var tabs = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 2, Children = { _details, _words } };
-        Grid.SetColumn(_words, 1);
-        _details.HorizontalAlignment = _words.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var tabs = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 2, Children = { _details, _words, _findTab } };
+        Grid.SetColumn(_words, 1); Grid.SetColumn(_findTab, 2);
+        _details.HorizontalAlignment = _words.HorizontalAlignment = _findTab.HorizontalAlignment = HorizontalAlignment.Stretch;
         var track = new Border { Classes = { "track" }, Child = tabs, Margin = new Thickness(0, 0, 0, 14) };
         DockPanel.SetDock(track, Dock.Top);
         return new DockPanel { Children = { track, _side } };
     }
+    private void ShowFind()
+    {
+        _side.Content = _find;
+        foreach (var (b, on) in new[] { (_details, false), (_words, false), (_findTab, true) }) b.Classes.Set("on", on);
+        _find.Refresh();
+        Dispatcher.UIThread.Post(_find.FocusSearch);
+    }
+
+    /// <summary>Reads everything on screen once, so the Find tab can search it too.</summary>
+    private async Task ReadScreenAsync()
+    {
+        await _player.PauseAsync();
+        var p = _edit.Current;
+        List<ScreenLine>? lines = null;
+        try
+        {
+            if (!TextFinder.IsReady) await Dialogs.Progress(this, "Getting the text model", (progress, ct) => TextFinder.DownloadAsync(progress, ct));
+            await Dialogs.Progress(this, "Reading the screen", async (progress, ct) => lines = await ScreenIndex.BuildAsync(_file, p, progress, ct));
+        }
+        catch (OperationCanceledException) { return; }
+        if (lines is not null) { _find.ScreenRead(lines); Toast($"Read {lines.Count} lines of text on screen."); }
+    }
+
     private void ShowSide(bool transcript)
     {
         _side.Content = transcript ? _transcript : _inspectorScroll;
-        foreach (var (b, on) in new[] { (_details, !transcript), (_words, transcript) }) b.Classes.Set("on", on);
+        foreach (var (b, on) in new[] { (_details, !transcript), (_words, transcript), (_findTab, false) }) b.Classes.Set("on", on);
         if (transcript) _transcript.Refresh();
     }
 
@@ -561,6 +589,7 @@ internal sealed class EditorView : UserControl
         Action? act = (e.Key, ctrl) switch
         {
             (Key.Z, true) => shift ? _edit.Redo : _edit.Undo,
+            (Key.F, true) => ShowFind,
             (Key.Y, true) => _edit.Redo,
             (Key.Space, false) => () => _ = TogglePlay(),
             (Key.Left, false) => () => _ = shift ? SeekAsync(_player.Position - TimeSpan.FromSeconds(1)) : _player.StepAsync(-1),

@@ -85,3 +85,50 @@ public class PrivateScanTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public class ScreenIndexTests
+{
+    [Fact]
+    public void SearchIgnoresCaseSpacesAndPunctuation()
+    {
+        var lines = new List<ScreenLine> { new("Create Deal", 0, 0, 0.1, 0.02, TimeSpan.Zero, TimeSpan.FromSeconds(2)), new("Save", 0, 0.1, 0.05, 0.02, TimeSpan.Zero, TimeSpan.FromSeconds(2)) };
+        Assert.Single(ScreenIndex.Search(lines, "create-deal"));
+        Assert.Single(ScreenIndex.Search(lines, "CREATEDEAL"));
+        Assert.Empty(ScreenIndex.Search(lines, "  "));
+    }
+
+    /// <summary>Text that changes partway through: each line is found for the time it showed, and the index is kept.</summary>
+    [Fact]
+    public async Task ReadsWhatWasOnScreenAndWhen()
+    {
+        if (!TextFinder.IsReady) return;
+        var dir = Directory.CreateTempSubdirectory("showflow-index").FullName;
+        try
+        {
+            foreach (var (name, words) in new[] { ("a.png", "Create Deal"), ("b.png", "Save changes") })
+            {
+                using var bitmap = new SKBitmap(new SKImageInfo(1280, 720, SKColorType.Bgra8888, SKAlphaType.Opaque));
+                using (var c = new SKCanvas(bitmap))
+                using (var paint = new SKPaint { Color = new SKColor(30, 30, 30), TextSize = 28, IsAntialias = true, Typeface = SKTypeface.FromFamilyName("DejaVu Sans") })
+                { c.Clear(new SKColor(245, 245, 245)); c.DrawText(words, 400, 360, paint); }
+                using var f = File.Create(Path.Combine(dir, name)); bitmap.Encode(f, SKEncodedImageFormat.Png, 100);
+            }
+            var video = Path.Combine(dir, "recording.mp4");
+            using (var ff = FFmpeg.Start(["-loglevel", "error", "-loop", "1", "-t", "3", "-i", Path.Combine(dir, "a.png"), "-loop", "1", "-t", "3", "-i", Path.Combine(dir, "b.png"),
+                "-filter_complex", "[0][1]concat=n=2:v=1,fps=30,format=yuv420p", "-c:v", "libx264", "-y", video]))
+                await ff.WaitForExitAsync();
+            var p = new Showflow.Core.RecordingProject { Width = 1280, Height = 720, Duration = TimeSpan.FromSeconds(6) };
+            var lines = await ScreenIndex.BuildAsync(video, p);
+            var deal = Assert.Single(ScreenIndex.Search(lines, "create deal"));
+            Assert.Equal(TimeSpan.Zero, deal.Start);
+            Assert.InRange(deal.End.TotalSeconds, 3, 4);
+            var save = Assert.Single(ScreenIndex.Search(lines, "save"));
+            Assert.InRange(save.Start.TotalSeconds, 3, 3.01);
+            Assert.Equal(TimeSpan.FromSeconds(6), save.End);
+            Assert.Equal(lines.Count, ScreenIndex.Load(video)!.Count);
+            File.SetLastWriteTimeUtc(video, DateTime.UtcNow.AddMinutes(1)); // a changed recording needs reading again
+            Assert.Null(ScreenIndex.Load(video));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+}
