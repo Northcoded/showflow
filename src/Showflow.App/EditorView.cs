@@ -1010,7 +1010,7 @@ internal sealed class EditorView : UserControl
     private async Task GuideAsync()
     {
         var p = _edit.Current;
-        if (!p.Events.OfType<MarkerEvent>().Any()) throw new InvalidOperationException("Add markers first. Each one becomes a step with a screenshot.");
+        if (!p.Events.Any(e => e is MarkerEvent or AnnotationEvent { Shape: AnnotationShape.Step })) throw new InvalidOperationException("Add markers or numbered steps first. Each one becomes a section with a screenshot.");
         var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new() { Title = "Choose a folder for the guide" });
         if (folders.Count == 0) return;
         var root = folders[0].TryGetLocalPath() ?? throw new IOException("Choose a folder on this computer.");
