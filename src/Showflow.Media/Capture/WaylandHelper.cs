@@ -18,7 +18,16 @@ internal sealed class WaylandHelper : IDisposable
     public string? Closed { get; private set; }
     [DllImport("libc", SetLastError = true)] private static extern int mkfifo(string path, uint mode);
 
-    public WaylandHelper(SourceKind kind, int fps, bool cursor, string? token)
+    /// <summary>"metadata" when the desktop sends the pointer beside the picture instead of in it.</summary>
+    public string CursorMode { get; private set; } = "";
+    /// <summary>The pointer moved (x, y within the picture of width × height) or was hidden.</summary>
+    public event Action<int, int, int, int, bool>? CursorMoved;
+    /// <summary>A new pointer picture: raw 4-byte pixels, size, hotspot, and whether the bytes are RGBA.</summary>
+    public event Action<byte[], int, int, int, int, bool>? CursorPicture;
+    /// <summary>The shape number of the latest pointer picture, set by whoever handles <see cref="CursorPicture"/>.</summary>
+    public int Shape { get; set; }
+
+    public WaylandHelper(SourceKind kind, int fps, bool cursor, string? token, bool metadata = false)
     {
         var exe = Environment.GetEnvironmentVariable("SHOWFLOW_CAPTURE") is { Length: > 0 } e ? e : Path.Combine(AppContext.BaseDirectory, "showflow-capture");
         if (!File.Exists(exe)) throw new MediaException("The Wayland capture helper is missing. Please download Showflow again.");
@@ -26,6 +35,7 @@ internal sealed class WaylandHelper : IDisposable
         var info = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardInput = true };
         foreach (var a in new[] { "--fifo", Fifo, "--fps", fps.ToString(), "--source", kind == SourceKind.Window ? "window" : "monitor" }) info.ArgumentList.Add(a);
         if (!cursor) info.ArgumentList.Add("--no-cursor");
+        else if (metadata) info.ArgumentList.Add("--cursor-metadata");
         if (!string.IsNullOrEmpty(token)) { info.ArgumentList.Add("--token"); info.ArgumentList.Add(token); }
         if (Environment.GetEnvironmentVariable("SHOWFLOW_TEST_NODE") is { Length: > 0 } node) { info.ArgumentList.Add("--node"); info.ArgumentList.Add(node); }
         try { _process = Process.Start(info)!; }
@@ -45,6 +55,22 @@ internal sealed class WaylandHelper : IDisposable
             switch (Text("event"))
             {
                 case "granted": _granted.TrySetResult(); break;
+                case "cursor-mode": CursorMode = Text("mode"); break;
+                case "cursor":
+                    var shown = e.GetProperty("visible").GetInt32() == 1;
+                    if (shown) CursorMoved?.Invoke(e.GetProperty("x").GetInt32(), e.GetProperty("y").GetInt32(), e.GetProperty("w").GetInt32(), e.GetProperty("h").GetInt32(), true);
+                    else CursorMoved?.Invoke(0, 0, 1, 1, false);
+                    break;
+                case "cursor-shape":
+                    try
+                    {
+                        var file = Text("file");
+                        var bytes = await File.ReadAllBytesAsync(file);
+                        File.Delete(file);
+                        CursorPicture?.Invoke(bytes, e.GetProperty("w").GetInt32(), e.GetProperty("h").GetInt32(), e.GetProperty("hx").GetInt32(), e.GetProperty("hy").GetInt32(), e.GetProperty("rgba").GetInt32() == 1);
+                    }
+                    catch (IOException) { } // a lost pointer picture only means the arrow is drawn instead
+                    break;
                 case "ready": _ready.TrySetResult((e.GetProperty("width").GetInt32(), e.GetProperty("height").GetInt32(), Text("token"))); break;
                 case "cancelled": _ready.TrySetException(new OperationCanceledException(Text("message"))); break;
                 case "closed": Closed = Text("message"); _ready.TrySetException(new MediaException(Closed)); break;

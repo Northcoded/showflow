@@ -35,6 +35,15 @@ public sealed class PreviewPlayer : IAsyncDisposable
     public TimeSpan Position { get => new(Interlocked.Read(ref _position)); private set => Interlocked.Exchange(ref _position, value.Ticks); }
     public double Rate { get; private set; } = 1;
     public TimeSpan FrameLength => TimeSpan.FromSeconds(1 / _fps);
+    /// <summary>The paused picture's size: the recording's own, up to 4K.</summary>
+    private (int Width, int Height) FullSize
+    {
+        get
+        {
+            var h = Math.Min(2160, _project.Height) & ~1;
+            return (Math.Max(2, (int)Math.Round((double)_project.Width * h / _project.Height) & ~1), h);
+        }
+    }
 
     public PreviewPlayer(RecordingProject project, string file, int maxHeight = 720)
     {
@@ -87,6 +96,17 @@ public sealed class PreviewPlayer : IAsyncDisposable
             {
                 if (await Frames.GrabAsync(_file, t, _width, _height, _project.Duration, _closed.Token) is { } raw && !IsPlaying)
                     FrameReady?.Invoke(new(raw, _width, _height, t));
+                // Once the scrubbing stops, the same moment at full size: zoomed-in views then look exactly like the export.
+                bool settled; lock (_seekLock) settled = _wanted is null;
+                if (settled && !IsPlaying && _project.Height > _height)
+                {
+                    var (fw, fh) = FullSize;
+                    if (await Frames.GrabAsync(_file, t, fw, fh, _project.Duration, _closed.Token) is { } sharp && !IsPlaying)
+                    {
+                        lock (_seekLock) settled = _wanted is null;
+                        if (settled) FrameReady?.Invoke(new(sharp, fw, fh, t));
+                    }
+                }
             }
             catch (OperationCanceledException) { return; }
             catch (MediaException e) { Failed?.Invoke(e.Message); }

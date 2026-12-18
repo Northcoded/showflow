@@ -227,7 +227,9 @@ internal sealed class SettingsWindow : Window
             Section("Picture",
                 Row("Frame rate", "60 fps is smoother for fast scrolling, and the files are bigger.", Choose([(30, "30 fps"), (60, "60 fps"), (15, "15 fps")], s.FrameRate, v => AppSettings.Change(x => x with { FrameRate = v }))),
                 Row("Quality", "High keeps small text sharp.", Choose([(true, "High"), (false, "Standard")], s.HighQuality, v => AppSettings.Change(x => x with { HighQuality = v }))),
-                Row("Pointer", null, Choose([(true, "Shown"), (false, "Hidden")], !s.HidePointer, v => AppSettings.Change(x => x with { HidePointer = !v })))),
+                Row("Pointer", "Sharp leaves the pointer out of the picture and draws it fresh: crisp in zooms, and you can resize it, smooth it or hide it afterwards.",
+                    Choose([(Media.Capture.PointerMode.Redrawn, "Sharp"), (Media.Capture.PointerMode.InVideo, "In the video"), (Media.Capture.PointerMode.Hidden, "Hidden")], HomeView.PointerSetting(s),
+                        v => AppSettings.Change(x => x with { HidePointer = v == Media.Capture.PointerMode.Hidden, PointerInVideo = v == Media.Capture.PointerMode.InVideo })))),
             Section("On Linux",
                 Row("Explain the share window before it opens", "Your desktop asks what to share each time you record.", Toggle("Explain the share window", !s.SkipWaylandTip, v => AppSettings.Change(x => x with { SkipWaylandTip = !v })))));
     }

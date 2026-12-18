@@ -60,8 +60,8 @@ internal sealed class HomeView : UserControl
 
         var fps = new RowPicker<int>(null, "Frame rate", v => $"{v} fps") { Items = [30, 60, 15], Selected = s.FrameRate, Inline = true };
         fps.Changed += v => AppSettings.Change(x => x with { FrameRate = v });
-        var pointer = new RowPicker<bool>(null, "Pointer", v => v ? "Shown" : "Hidden") { Items = [true, false], Selected = !s.HidePointer, Inline = true };
-        pointer.Changed += v => AppSettings.Change(x => x with { HidePointer = !v });
+        var pointer = new RowPicker<PointerMode>(null, "Pointer", PointerName) { Items = [PointerMode.Redrawn, PointerMode.InVideo, PointerMode.Hidden], Selected = PointerSetting(s), Inline = true };
+        pointer.Changed += v => AppSettings.Change(x => x with { HidePointer = v == PointerMode.Hidden, PointerInVideo = v == PointerMode.InVideo });
         var quality = new RowPicker<bool>(null, "Quality", v => v ? "High" : "Standard") { Items = [true, false], Selected = s.HighQuality, Inline = true };
         quality.Changed += v => { AppSettings.Change(x => x with { HighQuality = v }); ShowDisk(); };
         var options = Group(fps, pointer, quality);
@@ -125,6 +125,9 @@ internal sealed class HomeView : UserControl
     }
 
     // ---------------- Record panel ----------------
+
+    internal static string PointerName(PointerMode m) => m switch { PointerMode.Redrawn => "Sharp", PointerMode.InVideo => "In the video", _ => "Hidden" };
+    internal static PointerMode PointerSetting(AppSettings s) => s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn;
 
     private static TextBlock Section(string text) => new() { Text = text.ToUpperInvariant(), Classes = { "section" } };
     private static ToggleSwitch Switch(string name)
@@ -235,7 +238,7 @@ internal sealed class HomeView : UserControl
         {
             await _main.RecordAsync(new RecordingOptions(source)
             {
-                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, ShowCursor = !s.HidePointer
+                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
             });
         }
         finally { _starting = false; }

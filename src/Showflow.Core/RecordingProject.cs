@@ -35,6 +35,11 @@ public sealed record RecordingProject
     public List<Clip> Clips { get; init; } = [];
     public List<EditorEvent> Events { get; init; } = [];
     public bool ShowClicks { get; init; } = true;
+    /// <summary>True when the pointer was left out of the picture while recording, so Showflow draws it sharp at any zoom.</summary>
+    public bool PointerRedrawn { get; init; }
+    public PointerStyle Pointer { get; init; } = new();
+    /// <summary>How tall the pointer was on screen, in recording pixels (32 at 100% display scaling).</summary>
+    public double PointerPixels { get; init; } = 32;
     /// <summary>Draws the captions into the picture, in the preview and in the exported video.</summary>
     public bool BurnCaptions { get; init; }
     public ExportSettings Export { get; init; } = new();
@@ -161,4 +166,24 @@ public enum BoxStyle { Outline, Tinted, Highlight }
 public enum AnnotationShape { Rectangle, Circle, Arrow, Text, Spotlight, Blur, Step, Pixelate, Mask }
 
 /// <summary>Pointer position, normalized to the recorded area.</summary>
-public readonly record struct CursorSample(double T, double X, double Y);
+/// <summary>
+/// Where the pointer was. <see cref="Shape"/>: 0 is the ordinary arrow, a <see cref="PointerKind"/> value for the
+/// other standard pointers, 100 and above a picture saved with the recording, and -1 when the pointer was hidden.
+/// </summary>
+public readonly record struct CursorSample(double T, double X, double Y, int Shape = 0);
+
+/// <summary>The standard pointers, drawn by Showflow at any size.</summary>
+public enum PointerKind { Arrow = 0, Text = 1, Hand = 2, Wait = 3, Crosshair = 4, ResizeHorizontal = 5, ResizeVertical = 6, ResizeDiagonal = 7, ResizeOtherDiagonal = 8, Move = 9, NotAllowed = 10, Busy = 11 }
+
+/// <summary>How a redrawn pointer looks in the finished video.</summary>
+public sealed record PointerStyle
+{
+    public bool Show { get; init; } = true;
+    /// <summary>1 is the size it was on screen.</summary>
+    public double Size { get; init; } = 1;
+    /// <summary>Glides instead of copying every small shake of the hand.</summary>
+    public bool Smooth { get; init; } = true;
+    public bool HideWhenStill { get; init; }
+    /// <summary>Standard pointers drawn white with a dark outline instead of the usual black on white.</summary>
+    public bool Light { get; init; }
+}

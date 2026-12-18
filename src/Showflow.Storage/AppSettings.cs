@@ -14,6 +14,8 @@ public sealed record AppSettings
     public int FrameRate { get; init; } = 30;
     public bool HighQuality { get; init; }
     public bool HidePointer { get; init; }
+    /// <summary>Records the pointer as part of the picture instead of redrawing it.</summary>
+    public bool PointerInVideo { get; init; }
     public bool SeenEditorTip { get; init; }
     /// <summary>The Ollama server the user chose, like http://localhost:11434. Null means the assistant is off.</summary>
     public string? AssistantServer { get; init; }

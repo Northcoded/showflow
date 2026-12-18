@@ -133,6 +133,20 @@ Client name and duplicating projects: **partial**. Workspaces, presets, branding
 | Client picker with search, recent clients and No client | Done |
 | Transcript panel restyle, Polish / Transcribe / Export dialogs, recording bar and countdown, Linux share explainer, crash recovery dialog | Next |
 
+## 12. Sharp zooms and the redrawn pointer
+
+| Piece | State |
+|---|---|
+| Zoomed picture taken from the full-size frame and enlarged once with bicubic resampling, plus sharpening that grows with the zoom (none at 1×) | Done; unit test measures zoomed text about 30% sharper than before |
+| Editor preview: once scrubbing stops, the paused frame is swapped for the full-size one, so zooms look like the export | Done |
+| High quality recordings keep full colour detail (4:4:4); exports stay 4:2:0 for every player | Done, checked in the self-test |
+| 4K export size for recordings smaller than 4K | Done |
+| Pointer left out of the picture and redrawn: standard pointers (arrow, text, hand, wait, resize, move, not allowed…) as shapes, sharp at any zoom; others from a saved picture | Done on X11, checked in the self-test; Windows built, its self-test runs in the release check |
+| Wayland: the desktop sends the pointer beside the picture (cursor metadata); falls back to the pointer in the picture when the desktop can't | Built; needs a try on Bazzite/KDE |
+| Pointer options in the editor: show, size, smooth movement, hide when still, white pointer. Recording choice: Sharp / In the video / Hidden | Done |
+| Pointer styles beyond black and white (themes, macOS-style, big outline), click effects on the pointer itself | Pending |
+| Spring-style zoom motion, motion blur during zoom moves | Pending |
+
 ## Housekeeping
 
 - Vulnerable `Tmds.DBus.Protocol` 0.21.2 (GHSA-xrw6-gwf8-vvr9): fixed, pinned to 0.21.3. Remove the pin when Avalonia asks for it itself.

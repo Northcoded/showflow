@@ -13,8 +13,13 @@ public sealed record RecordingOptions(CaptureSource Source)
     public AudioDevice? SystemAudio { get; init; }
     public int FrameRate { get; init; } = 30;
     public bool HighQuality { get; init; }
-    public bool ShowCursor { get; init; } = true;
+    public PointerMode Pointer { get; init; } = PointerMode.Redrawn;
 }
+/// <summary>
+/// Redrawn: left out of the picture and drawn by Showflow, sharp at any zoom and changeable later.
+/// InVideo: recorded as part of the picture. Hidden: not shown at all.
+/// </summary>
+public enum PointerMode { Redrawn, InVideo, Hidden }
 public enum RecorderState { Idle, Starting, Recording, Paused, Stopping }
 
 /// <summary>
@@ -32,6 +37,9 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
     private Process? _ffmpeg;
     private Task<string> _log = Task.FromResult("");
     private WaylandHelper? _wayland;
+    /// <summary>Decided when recording starts: the pointer is left out of the picture to be redrawn.</summary>
+    private bool _redraw;
+    private bool CursorInPicture => _options.Pointer == PointerMode.InVideo || _options.Pointer == PointerMode.Redrawn && !_redraw;
     private FramePump? _pump;
     /// <summary>Tests: an FFmpeg source to record through the frame pump instead of the real screen.</summary>
     internal string? TestSource { get; set; }
@@ -73,6 +81,8 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             if (FreeBytes < StopBelow) throw new MediaException("There is less than 500 MB free where recordings are saved.");
             _lock = new FileStream(LockPath(store, _project.Id), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
             _cursor = new CursorTracker(options.Source, () => State == RecorderState.Recording ? Elapsed : null);
+            // On Wayland, whether the desktop can send the pointer separately is only known once it answers.
+            _redraw = options.Pointer == PointerMode.Redrawn && (CursorTracker.CanRedraw || CaptureSources.IsWayland && TestSource is null);
             await StartPartAsync(ct);
             _cursor.Start();
         }
@@ -129,8 +139,16 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                 int w, h; string token;
                 for (var attempt = 1; ; attempt++)
                 {
-                    _wayland = new WaylandHelper(s.Kind, o.FrameRate, o.ShowCursor, _token);
-                    try { (w, h, token) = await _wayland.ReadyAsync(ct); break; }
+                    _wayland = new WaylandHelper(s.Kind, o.FrameRate, o.Pointer != PointerMode.Hidden, _token, metadata: _redraw);
+                    var helper = _wayland;
+                    helper.CursorMoved += (x, y, cw, ch, visible) => _cursor?.Feed(x, y, cw, ch, visible, helper.Shape);
+                    helper.CursorPicture += (pixels, pw, ph, hx, hy, rgba) => helper.Shape = _cursor?.FeedPicture(pixels, pw, ph, hx, hy, rgba) ?? 0;
+                    try
+                    {
+                        (w, h, token) = await _wayland.ReadyAsync(ct);
+                        if (_redraw && _wayland.CursorMode != "metadata") _redraw = false; // the desktop put the pointer in the picture after all
+                        break;
+                    }
                     catch (NoPictureException e) when (attempt < 3 && (_token is { Length: > 0 } || WaylandHelper.UsesTestSource)) // can be opened again without asking again
                     {
                         FallbackReason = $"pipewire attempt {attempt}: {e.Message}";
@@ -141,18 +159,18 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                 input.AddRange(["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", $"{w}x{h}", "-framerate", "1000", "-i", _wayland.Fifo]);
                 break;
             case "x11grab":
-                input.AddRange(["-thread_queue_size", "64", "-f", "x11grab", "-framerate", fps, "-draw_mouse", o.ShowCursor ? "1" : "0"]);
+                input.AddRange(["-thread_queue_size", "64", "-f", "x11grab", "-framerate", fps, "-draw_mouse", CursorInPicture ? "1" : "0"]);
                 var display = Environment.GetEnvironmentVariable("DISPLAY") ?? throw new MediaException("No display was found to record.");
                 if (s.Kind == SourceKind.Window) input.AddRange(["-window_id", s.Handle.ToString(), "-i", display]);
                 else input.AddRange(["-video_size", $"{s.Width}x{s.Height}", "-i", $"{display}+{s.X},{s.Y}"]);
                 break;
             case "gfxcapture":
-                _pump = new FramePump(TestSource ?? $"gfxcapture={(s.Kind == SourceKind.Window ? "hwnd" : "hmonitor")}={s.Handle}:capture_cursor={(o.ShowCursor ? 1 : 0)}:max_framerate={fps},hwdownload,format=bgra", o.FrameRate);
+                _pump = new FramePump(TestSource ?? $"gfxcapture={(s.Kind == SourceKind.Window ? "hwnd" : "hmonitor")}={s.Handle}:capture_cursor={(CursorInPicture ? 1 : 0)}:max_framerate={fps},hwdownload,format=bgra", o.FrameRate);
                 var (pw, ph) = await _pump.ReadyAsync(ct);
                 input.AddRange(["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", $"{pw}x{ph}", "-framerate", "1000", "-i", _pump.Url]);
                 break;
             case "gdigrab":
-                input.AddRange(["-thread_queue_size", "64", "-f", "gdigrab", "-framerate", fps, "-draw_mouse", o.ShowCursor ? "1" : "0"]);
+                input.AddRange(["-thread_queue_size", "64", "-f", "gdigrab", "-framerate", fps, "-draw_mouse", CursorInPicture ? "1" : "0"]);
                 if (s.Kind == SourceKind.Window) input.AddRange(["-i", $"hwnd=0x{s.Handle:x}"]);
                 else input.AddRange(["-offset_x", $"{s.X}", "-offset_y", $"{s.Y}", "-video_size", $"{s.Width}x{s.Height}", "-i", "desktop"]);
                 break;
@@ -177,9 +195,11 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         var args = new List<string> { "-loglevel", "warning", "-nostats", "-y", "-copyts" };
         args.AddRange(input);
         args.AddRange(["-map", "0:v:0", "-filter:v:0", $"setpts=PTS-{origin}/TB" +
-            $",fps={fps}:start_time=0,{fit}{Exporter.ToYuv},format=yuv420p"]);
+            $",fps={fps}:start_time=0,{fit}{Exporter.ToYuv},format={(o.HighQuality ? "yuv444p" : "yuv420p")}"]);
         for (var i = 0; i < tracks.Count; i++)
             args.AddRange(["-map", $"{i + 1}:a:0", $"-filter:a:{i}", AudioClock(origin), $"-metadata:s:a:{i}", "title=" + tracks[i].Title]);
+        // High quality keeps every pixel's colour (4:4:4): coloured text stays crisp when the camera zooms in.
+        // Exports are always 4:2:0, which every player can open.
         args.AddRange(["-c:v", "libx264", "-preset", o.HighQuality ? "veryfast" : "ultrafast", "-crf", o.HighQuality ? "15" : "19", "-g", fps, "-bf", "0", .. Exporter.ColorTags,
             "-c:a", "pcm_s16le", "-flush_packets", "1", "-cluster_time_limit", "1000", "-f", "matroska", path]);
         _ffmpeg = FFmpeg.Start(args, input: true);
@@ -315,6 +335,13 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                 {
                     File.WriteAllText(Path.Combine(store.FolderOf(_project.Id), "cursor.json"), JsonSerializer.Serialize(_cursor.Samples));
                     _project = _project with { CursorTrack = "cursor.json" };
+                }
+                // The pointer was left out of the picture: Showflow draws it, from what was noted while recording.
+                if (_redraw && _cursor.Samples.Count > 0)
+                {
+                    lock (_cursor.Pictures) PointerArt.Save(store.FolderOf(_project.Id), _cursor.Pictures);
+                    _project = _project with { PointerRedrawn = true, PointerPixels = _cursor.PointerPixels, CursorTrack = "cursor.json" };
+                    if (_cursor.Samples.Count == 1) File.WriteAllText(Path.Combine(store.FolderOf(_project.Id), "cursor.json"), JsonSerializer.Serialize(_cursor.Samples));
                 }
             }
             return await FinishAsync(store, _project, remux: false);

@@ -74,6 +74,46 @@ internal static partial class Win32
 
     internal static Rect Bounds(nint window) => DwmGetWindowAttribute(window, 9, out Rect r, Marshal.SizeOf<Rect>()) == 0 ? r : default;
 
+    // The pointer's shape, for redrawing it.
+    [StructLayout(LayoutKind.Sequential)] internal struct CursorInfo { public int Size; public int Flags; public nint Handle; public Point Position; }
+    [StructLayout(LayoutKind.Sequential)] internal struct IconInfo { public bool IsIcon; public int HotX; public int HotY; public nint Mask; public nint Color; }
+    [StructLayout(LayoutKind.Sequential)] private struct BitmapHeader { public int Type, Width, Height, WidthBytes; public ushort Planes, BitsPixel; public nint Bits; }
+    [StructLayout(LayoutKind.Sequential)] private struct BitmapInfoHeader { public int Size, Width, Height; public ushort Planes, BitCount; public int Compression, SizeImage, XPelsPerMeter, YPelsPerMeter, ClrUsed, ClrImportant; }
+    [DllImport("user32.dll")] internal static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")] internal static extern nint LoadCursorW(nint instance, nint name);
+    [DllImport("user32.dll")] internal static extern bool GetIconInfo(nint icon, out IconInfo info);
+    [DllImport("user32.dll")] private static extern bool DrawIconEx(nint dc, int x, int y, nint icon, int width, int height, int step, nint brush, int flags);
+    [DllImport("gdi32.dll")] internal static extern bool DeleteObject(nint o);
+    [DllImport("gdi32.dll")] private static extern int GetObjectW(nint o, int size, out BitmapHeader header);
+    [DllImport("gdi32.dll")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern bool DeleteDC(nint dc);
+    [DllImport("gdi32.dll")] private static extern nint SelectObject(nint dc, nint o);
+    [DllImport("gdi32.dll")] private static extern nint CreateDIBSection(nint dc, ref BitmapInfoHeader info, uint usage, out nint bits, nint section, uint offset);
+
+    internal static (int Width, int Height) BitmapSize(nint bitmap) => GetObjectW(bitmap, Marshal.SizeOf<BitmapHeader>(), out var h) > 0 ? (h.Width, h.Height) : (0, 0);
+
+    /// <summary>Draws a pointer at a size onto a solid background and returns the BGRA pixels, top row first.</summary>
+    internal static byte[]? Render(nint cursor, int size, uint background)
+    {
+        var header = new BitmapInfoHeader { Size = Marshal.SizeOf<BitmapInfoHeader>(), Width = size, Height = -size, Planes = 1, BitCount = 32 };
+        var dc = CreateCompatibleDC(0);
+        if (dc == 0) return null;
+        var dib = CreateDIBSection(dc, ref header, 0, out var bits, 0, 0);
+        if (dib == 0) { DeleteDC(dc); return null; }
+        try
+        {
+            var old = SelectObject(dc, dib);
+            var fill = new int[size * size]; Array.Fill(fill, unchecked((int)background));
+            Marshal.Copy(fill, 0, bits, fill.Length);
+            DrawIconEx(dc, 0, 0, cursor, size, size, 0, 0, 3 /* DI_NORMAL */);
+            var result = new byte[size * size * 4];
+            Marshal.Copy(bits, result, 0, result.Length);
+            SelectObject(dc, old);
+            return result;
+        }
+        finally { DeleteObject(dib); DeleteDC(dc); }
+    }
+
     internal static List<CaptureSource> Sources()
     {
         var list = new List<CaptureSource>();
@@ -110,7 +150,7 @@ internal static unsafe partial class X11
     [DllImport(Lib)] internal static extern nuint XDefaultRootWindow(nint d);
     [DllImport(Lib)] private static extern nuint XInternAtom(nint d, string name, int onlyIfExists);
     [DllImport(Lib)] private static extern int XGetWindowProperty(nint d, nuint w, nuint property, nint offset, nint length, int delete, nuint type, out nuint actualType, out int format, out nuint count, out nuint after, out nint data);
-    [DllImport(Lib)] private static extern int XFree(nint p);
+    [DllImport(Lib)] internal static extern int XFree(nint p);
     [DllImport(Lib)] private static extern int XGetGeometry(nint d, nuint w, out nuint root, out int x, out int y, out uint width, out uint height, out uint border, out uint depth);
     [DllImport(Lib)] private static extern int XTranslateCoordinates(nint d, nuint from, nuint to, int x, int y, out int rx, out int ry, out nuint child);
     [DllImport(Lib)] internal static extern int XQueryPointer(nint d, nuint w, out nuint root, out nuint child, out int rx, out int ry, out int wx, out int wy, out uint mask);

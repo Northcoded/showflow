@@ -18,6 +18,8 @@ internal sealed class VideoView : Control
     private readonly IReadOnlyList<CursorSample>? _cursor;
     private PreviewFrame? _frame;
     private WriteableBitmap? _bitmap;
+    /// <summary>Pointer pictures saved with the recording.</summary>
+    public IReadOnlyDictionary<int, PointerPicture>? Pointers { get; set; }
     private Point? _dragFrom;     // in recording coordinates, 0..1
     private EditorEvent? _dragged; // as it was when the drag began
     private int _handle = -1;
@@ -52,7 +54,7 @@ internal sealed class VideoView : Control
                 using var source = new SKBitmap();
                 source.InstallPixels(new SKImageInfo(f.Width, f.Height, SKColorType.Bgra8888, SKAlphaType.Opaque), (nint)raw);
                 using var surface = SKSurface.Create(new SKImageInfo(f.Width, f.Height, SKColorType.Bgra8888, SKAlphaType.Opaque), fb.Address, fb.RowBytes);
-                new Compositor(_edit.Current, _cursor).Draw(surface.Canvas, source, f.Width, f.Height, f.Time, EditingZoom, Playing ? null : Selected);
+                new Compositor(_edit.Current, _cursor, Pointers).Draw(surface.Canvas, source, f.Width, f.Height, f.Time, EditingZoom, Playing ? null : Selected);
                 surface.Canvas.Flush();
             }
         InvalidateVisual();
@@ -92,7 +94,9 @@ internal sealed class VideoView : Control
     {
         c.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size)); // so that the area around the picture still takes clicks
         var r = Picture();
-        if (_bitmap is not null) c.DrawImage(_bitmap, new Rect(_bitmap.Size), r);
+        if (_bitmap is not null)
+            using (c.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality }))
+                c.DrawImage(_bitmap, new Rect(_bitmap.Size), r); // a full-size paused frame shrinks to the view without shimmering text
         if (Playing) return;
         using var clip = c.PushClip(r.Inflate(6));
         var e = SelectedEvent;

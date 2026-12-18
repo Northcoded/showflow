@@ -151,7 +151,7 @@ public static class Exporter
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(outer);
         var ct = stop.Token;
-        var compositor = new Compositor(p, cursor);
+        var compositor = new Compositor(p, cursor, PointerArt.Load(Path.GetDirectoryName(Path.GetFullPath(source))!));
         // Frames are composited on several cores but written in order; the channel bound also bounds memory.
         var queue = Channel.CreateBounded<Task<byte[]>>(Math.Clamp(Environment.ProcessorCount, 2, 8));
         var reader = Task.Run(async () =>
@@ -219,7 +219,7 @@ public static class Exporter
         using var bitmap = new SKBitmap(new SKImageInfo(p.Width, p.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
         System.Runtime.InteropServices.Marshal.Copy(raw, 0, bitmap.GetPixels(), raw.Length);
         using var surface = SKSurface.Create(bitmap.Info);
-        new Compositor(p, cursor).Draw(surface.Canvas, bitmap, p.Width, p.Height, t, ignoreZoom);
+        new Compositor(p, cursor, PointerArt.Load(Path.GetDirectoryName(Path.GetFullPath(source))!)).Draw(surface.Canvas, bitmap, p.Width, p.Height, t, ignoreZoom);
         using var image = surface.Snapshot();
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();

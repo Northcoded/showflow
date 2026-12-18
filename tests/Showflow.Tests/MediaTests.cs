@@ -92,6 +92,45 @@ public class MediaTests
         Assert.NotEqual(new SKColor(255, 0, 0), before.GetPixel(80, 90));
     }
 
+    /// <summary>How crisp a picture is: the average difference between neighbouring pixels.</summary>
+    private static double Sharpness(SKBitmap b)
+    {
+        double sum = 0; var n = 0;
+        for (var y = 1; y < b.Height - 1; y++) for (var x = 1; x < b.Width - 1; x++) { sum += Math.Abs(b.GetPixel(x, y).Red - b.GetPixel(x + 1, y).Red) + Math.Abs(b.GetPixel(x, y).Red - b.GetPixel(x, y + 1).Red); n++; }
+        return sum / n;
+    }
+
+    [Fact]
+    public void ZoomedTextStaysSharp()
+    {
+        // Small "text": thin strokes on white, as on a screen.
+        var source = new SKBitmap(new SKImageInfo(640, 360, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        using (var c = new SKCanvas(source))
+        {
+            c.Clear(SKColors.White);
+            using var ink = new SKPaint { Color = SKColors.Black, IsAntialias = true, TextSize = 9 };
+            for (var y = 12; y < 360; y += 11) c.DrawText("Approve the quote Q-1042 and send it to your manager. 0123456789", 4, y, ink);
+        }
+        var zoom = new ZoomEvent { Start = S(0), Duration = S(10), Scale = 2, CenterX = 0.5, CenterY = 0.5, EaseSeconds = 0.01 };
+        var p = new RecordingProject { Width = 640, Height = 360, Duration = S(10), Events = [zoom] };
+        using var sharp = new SKBitmap(source.Info);
+        using (var canvas = new SKCanvas(sharp)) new Compositor(p).Draw(canvas, source, 640, 360, S(5));
+        // What plain bilinear enlarging gives, as before.
+        using var soft = new SKBitmap(source.Info);
+        using (var canvas = new SKCanvas(soft)) canvas.DrawBitmap(source, new SKRect(160, 90, 480, 270), new SKRect(0, 0, 640, 360), new SKPaint { FilterQuality = SKFilterQuality.Low });
+        var (a, b) = (Sharpness(sharp), Sharpness(soft));
+        Assert.True(a > b * 1.15, $"zoomed sharpness {a:0.0} vs plain {b:0.0}");
+        // Contrast is kept: black strokes stay dark, the white stays white (no grey haze, no ringing into it).
+        var darkest = Enumerable.Range(0, 640 * 360).Min(i => sharp.GetPixel(i % 640, i / 640).Red);
+        Assert.True(darkest < 40, $"darkest {darkest}");
+        Assert.Equal(new SKColor(255, 255, 255), sharp.GetPixel(320, 359 - 1) is var w && w.Red > 250 ? new SKColor(255, 255, 255) : w);
+        // At 1× nothing is resampled or sharpened: the frame comes through exactly.
+        using var same = new SKBitmap(source.Info);
+        using (var canvas = new SKCanvas(same)) new Compositor(p with { Events = [] }).Draw(canvas, source, 640, 360, S(5));
+        Assert.Equal(source.GetPixel(100, 101), same.GetPixel(100, 101));
+        Assert.Equal(0, Compositor.Sharpening(1));
+    }
+
     [Fact]
     public void BoxStylesFillTheInsideOrNot()
     {

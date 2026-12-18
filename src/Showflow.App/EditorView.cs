@@ -54,7 +54,7 @@ internal sealed class EditorView : UserControl
         _file = main.Store.MediaPath(p)!;
         _cursor = LoadCursor(p);
         _player = new PreviewPlayer(p, _file);
-        _video = new VideoView(_edit, _cursor);
+        _video = new VideoView(_edit, _cursor) { Pointers = PointerArt.Load(main.Store.FolderOf(p.Id)) };
         _timeline = new TimelineView(_edit);
         _play = new Button { Classes = { "play" } }; ToolTip.SetTip(_play, "Play or pause (Space)"); _play.Click += (_, _) => _ = TogglePlay(); ShowPlaying(false);
         _undo = Ui.IconButton(Icons.Undo, "Undo (Ctrl+Z)", _edit.Undo); _redo = Ui.IconButton(Icons.Redo, "Redo (Ctrl+Y)", _edit.Redo);
@@ -787,6 +787,21 @@ internal sealed class EditorView : UserControl
         if (Captions.Of(p).Any()) items.Add(Pair("Show captions in the video", Switch("Show captions in the video", p.BurnCaptions, v => _edit.Apply(_edit.Current with { BurnCaptions = v }))));
         if (p.Events.OfType<ClickEvent>().Any()) items.Add(Pair("Show mouse clicks", Switch("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v }))));
 
+        if (p.PointerRedrawn)
+        {
+            // The pointer was left out of the picture, so how it looks can still change.
+            var ps = p.Pointer;
+            void Set(Func<PointerStyle, PointerStyle> change, string key) { _fromInspector = true; try { _edit.Apply(_edit.Current with { Pointer = change(_edit.Current.Pointer) }, "pointer-" + key); } finally { _fromInspector = false; } }
+            items.Add(Caption("Pointer"));
+            items.Add(Pair("Show the pointer", Switch("Show the pointer", ps.Show, v => { Set(x => x with { Show = v }, "show"); ShowInspector(); })));
+            if (ps.Show)
+            {
+                items.Add(Amount("Size", ps.Size * 100, 50, 300, v => $"{v:0}%", v => Set(x => x with { Size = Math.Round(v / 5) * 5 / 100 }, "size")));
+                items.Add(Pair("Smooth movement", Switch("Smooth movement", ps.Smooth, v => Set(x => x with { Smooth = v }, "smooth"))));
+                items.Add(Pair("Hide when still", Switch("Hide when still", ps.HideWhenStill, v => Set(x => x with { HideWhenStill = v }, "still"))));
+                items.Add(Pair("White pointer", Switch("White pointer", ps.Light, v => Set(x => x with { Light = v }, "light"))));
+            }
+        }
         if (p.AudioTracks.Count > 0) items.Add(Caption("Audio"));
         for (var n = 0; n < p.AudioTracks.Count; n++)
         {
@@ -853,6 +868,7 @@ internal sealed class EditorView : UserControl
         await _player.PauseAsync();
         var s = _edit.Current.Export; var p = _edit.Current;
         var sizes = new List<(int H, string Name)> { (0, $"Same as the recording ({p.Width}×{p.Height})") };
+        if (p.Height < 2160) sizes.Add((2160, "4K (2160p), sharper on YouTube, bigger file"));
         foreach (var h in new[] { 2160, 1440, 1080, 720, 480 }) if (h < p.Height) sizes.Add((h, $"{h}p"));
         RadioButton Kind(ExportFormat f, string text, string about) => new() { GroupName = "format", Tag = f, IsChecked = s.Format == f, Content = new StackPanel { Margin = new Thickness(4, 0, 0, 0), Children = { Ui.Text(text, 14, true), Ui.Text(about, 13, color: Ui.Dim) } } };
         RadioButton[] kinds = [Kind(ExportFormat.Mp4, "Video", "MP4. Plays everywhere, and right for almost everything."), Kind(ExportFormat.WebM, "Web video", "WebM. Smaller, for your own website."), Kind(ExportFormat.Gif, "Animated GIF", "Short and silent, for emails and help pages.")];

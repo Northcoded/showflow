@@ -28,7 +28,11 @@ static GDBusConnection *bus;
 static char *session_handle;
 static const char *opt_fifo, *opt_token;
 static int opt_types = 1, opt_fps = 30, opt_node = -1;
-static bool opt_cursor = true;
+static bool opt_cursor = true, opt_cursor_meta;
+// Pointer sent beside the picture (cursor_mode 4), for Showflow to redraw sharp at any zoom.
+static bool cursor_meta_on, cursor_visible;
+static int cursor_x = -1, cursor_y = -1, cursor_shapes;
+#define CURSOR_META_SIZE(w, h) (sizeof(struct spa_meta_cursor) + sizeof(struct spa_meta_bitmap) + (w) * (h) * 4)
 static atomic_bool stopping;
 static int exit_code;
 
@@ -106,6 +110,39 @@ out:
 }
 
 // ---- PipeWire -------------------------------------------------------------------------------
+// Reports where the pointer is, and its picture whenever that changes. Pictures go to a file beside the FIFO.
+static void report_cursor(struct spa_buffer *buf, int x0, int y0, int w, int h) {
+    struct spa_meta_cursor *mc = spa_buffer_find_meta_data(buf, SPA_META_Cursor, sizeof *mc);
+    if (!mc) return;
+    if (!spa_meta_cursor_is_valid(mc)) {
+        if (cursor_visible) { cursor_visible = false; fprintf(stderr, "{\"event\":\"cursor\",\"visible\":0}\n"); fflush(stderr); }
+        return;
+    }
+    if (mc->bitmap_offset >= sizeof *mc) {
+        struct spa_meta_bitmap *bm = SPA_PTROFF(mc, mc->bitmap_offset, struct spa_meta_bitmap);
+        int bw = (int)bm->size.width, bh = (int)bm->size.height, bs = bm->stride ? bm->stride : bw * 4;
+        if (bm->format && bw > 0 && bh > 0 && bw <= 256 && bh <= 256 && bm->offset >= sizeof *bm) {
+            const uint8_t *px = SPA_PTROFF(bm, bm->offset, uint8_t);
+            g_autofree char *file = g_strdup_printf("%s.cursor%d", opt_fifo, ++cursor_shapes);
+            FILE *f = fopen(file, "wb");
+            if (f) {
+                for (int y = 0; y < bh; y++) fwrite(px + (size_t)y * bs, 4, bw, f);
+                fclose(f);
+                bool rgba = bm->format == SPA_VIDEO_FORMAT_RGBA || bm->format == SPA_VIDEO_FORMAT_RGBx;
+                fprintf(stderr, "{\"event\":\"cursor-shape\",\"file\":\"%s\",\"w\":%d,\"h\":%d,\"hx\":%d,\"hy\":%d,\"rgba\":%d}\n",
+                    file, bw, bh, mc->hotspot.x, mc->hotspot.y, rgba ? 1 : 0);
+                fflush(stderr);
+            }
+        }
+    }
+    int x = mc->position.x - x0, y = mc->position.y - y0;
+    if (!cursor_visible || x != cursor_x || y != cursor_y) {
+        cursor_visible = true; cursor_x = x; cursor_y = y;
+        fprintf(stderr, "{\"event\":\"cursor\",\"visible\":1,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}\n", x, y, w, h);
+        fflush(stderr);
+    }
+}
+
 static void on_process(void *data) {
     (void)data;
     struct pw_buffer *b = NULL, *n;
@@ -116,6 +153,12 @@ static void on_process(void *data) {
     if (!b) return;
     struct spa_buffer *buf = b->buffer;
     struct spa_data *d = &buf->datas[0];
+    if (cursor_meta_on && format.size.width) { // also on pointer-only updates, which carry no picture
+        int cx = 0, cy = 0, cw = format.size.width, ch = format.size.height;
+        struct spa_meta_region *c = spa_buffer_find_meta_data(buf, SPA_META_VideoCrop, sizeof *c);
+        if (c && spa_meta_region_is_valid(c)) { cx = c->region.position.x; cy = c->region.position.y; cw = c->region.size.width; ch = c->region.size.height; }
+        report_cursor(buf, cx, cy, cw, ch);
+    }
     if (!d->data || !d->chunk || d->chunk->size == 0 || (d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED) || !format.size.width)
         goto done; // cursor-only or unusable update
 
@@ -172,14 +215,19 @@ static void on_param_changed(void *data, uint32_t id, const struct spa_pod *para
     if (spa_format_video_raw_parse(param, &format) < 0) { fail("error", "The desktop sent an unknown video format."); return; }
     uint8_t mem[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(mem, sizeof mem);
-    const struct spa_pod *params[2];
+    const struct spa_pod *params[3];
     params[0] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
         SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
         SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((1 << SPA_DATA_MemFd) | (1 << SPA_DATA_MemPtr)));
     params[1] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
         SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoCrop),
         SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_region)));
-    pw_stream_update_params(stream, params, 2);
+    int n = 2;
+    if (cursor_meta_on)
+        params[n++] = spa_pod_builder_add_object(&b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+            SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Cursor),
+            SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(CURSOR_META_SIZE(64, 64), CURSOR_META_SIZE(1, 1), CURSOR_META_SIZE(256, 256)));
+    pw_stream_update_params(stream, params, n);
 }
 
 static void on_state(void *data, enum pw_stream_state old, enum pw_stream_state state, const char *error) {
@@ -298,7 +346,10 @@ static void created(GVariant *results) {
     g_variant_builder_add(&o, "{sv}", "types", g_variant_new_uint32(available ? types & available : types));
     g_variant_builder_add(&o, "{sv}", "multiple", g_variant_new_boolean(FALSE));
     guint32 cursors = portal_uint("AvailableCursorModes"), cursor = opt_cursor ? 2 : 1;
+    if (opt_cursor_meta && (cursors & 4)) { cursor = 4; cursor_meta_on = true; }
     if (cursors & cursor) g_variant_builder_add(&o, "{sv}", "cursor_mode", g_variant_new_uint32(cursor));
+    fprintf(stderr, "{\"event\":\"cursor-mode\",\"mode\":\"%s\"}\n", cursor_meta_on ? "metadata" : (cursors & cursor) && cursor == 2 ? "embedded" : "hidden");
+    fflush(stderr);
     if (portal_uint("version") >= 4) { // lets pause/resume reopen the same source without asking again
         g_variant_builder_add(&o, "{sv}", "persist_mode", g_variant_new_uint32(1));
         if (opt_token && *opt_token) g_variant_builder_add(&o, "{sv}", "restore_token", g_variant_new_string(opt_token));
@@ -328,6 +379,7 @@ static bool request_session(void) {
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--no-cursor")) { opt_cursor = false; continue; }
+        if (!strcmp(argv[i], "--cursor-metadata")) { opt_cursor_meta = true; continue; }
         if (i + 1 >= argc) return 64;
         const char *v = argv[i + 1];
         if (!strcmp(argv[i], "--fifo")) opt_fifo = v;
@@ -338,7 +390,7 @@ int main(int argc, char **argv) {
         else return 64;
         i++;
     }
-    if (!opt_fifo) { fprintf(stderr, "usage: showflow-capture --fifo PATH [--source monitor|window] [--fps N] [--token T] [--no-cursor]\n"); return 64; }
+    if (!opt_fifo) { fprintf(stderr, "usage: showflow-capture --fifo PATH [--source monitor|window] [--fps N] [--token T] [--no-cursor] [--cursor-metadata]\n"); return 64; }
     signal(SIGPIPE, SIG_IGN);
     pw_init(&argc, &argv);
     loop = g_main_loop_new(NULL, FALSE);

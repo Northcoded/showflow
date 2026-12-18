@@ -58,6 +58,24 @@ public static class SelfTest
             if (recorder.FallbackReason is { } retried) Say("      note: " + retried);
             Check(p.Duration.TotalSeconds > 4 && Math.Abs((p.Duration - elapsed).TotalSeconds) < 1, $"length matches the timer ({elapsed.TotalSeconds:0.00} s)");
             Check(p.AudioTracks.Count == (mic is null ? 0 : 1) + (system is null ? 0 : 1), "each sound source has its own track");
+            if (CursorTracker.CanRedraw)
+            {
+                // The pointer is left out of the picture and drawn by Showflow, sharp at any zoom.
+                var track = File.Exists(Path.Combine(store.FolderOf(p.Id), "cursor.json")) ? System.Text.Json.JsonSerializer.Deserialize<List<CursorSample>>(File.ReadAllText(Path.Combine(store.FolderOf(p.Id), "cursor.json"))) : null;
+                Say($"      pointer: {track?.Count ?? 0} positions, shapes {string.Join(", ", track?.Select(c => c.Shape).Distinct() ?? [])}, {p.PointerPixels} px");
+                Check(p.PointerRedrawn && track is { Count: > 0 }, "the pointer is recorded beside the picture, to be redrawn");
+                if (track is { Count: > 0 } && track[^1].Shape >= 0)
+                {
+                    var last = track[^1];
+                    var at = TimeSpan.FromSeconds(last.T + 0.2);
+                    using var with = SkiaSharp.SKBitmap.Decode(await Exporter.ScreenshotAsync(p with { Pointer = new PointerStyle { Smooth = false } }, media, track, at));
+                    using var without = SkiaSharp.SKBitmap.Decode(await Exporter.ScreenshotAsync(p with { Pointer = new PointerStyle { Show = false } }, media, track, at));
+                    int px = (int)(last.X * with.Width), py = (int)(last.Y * with.Height), changed = 0, elsewhere = 0;
+                    for (var y = 0; y < with.Height; y += 2) for (var x = 0; x < with.Width; x += 2)
+                        if (with.GetPixel(x, y) != without.GetPixel(x, y)) { if (Math.Abs(x - px) < 40 && Math.Abs(y - py) < 40) changed++; else elsewhere++; }
+                    Check(changed > 8 && elsewhere == 0, $"the redrawn pointer is in the exported picture, where it was ({changed} pixels changed at {px},{py}, {elsewhere} elsewhere)");
+                }
+            }
             foreach (var t in p.AudioTracks)
             {
                 var peaks = await MediaAnalysis.WaveformAsync(media, t.StreamIndex);
@@ -65,6 +83,20 @@ public static class SelfTest
                 // The test sound is continuous. Each part may begin with a moment of silence while the device opens.
                 if (requireAudio) Check(peaks.Skip(25).Count(x => x < 0.02) < 25, $"“{t.Name}” has no missing sound ({peaks.Skip(25).Count(x => x < 0.02) * 20} ms quiet)");
                 if (requireAudio) Check(peaks.Skip(50).Count(x => x > 0.05) > peaks.Length / 2, $"“{t.Name}” is not silent");
+            }
+
+            // High quality keeps full colour detail in the recording; the exported video is still the kind every player opens.
+            using (var sharp = new Recorder(store) { TestSource = "testsrc2=s=640x360:r=30,realtime" })
+            {
+                await sharp.StartAsync(new RecordingOptions(sources[0]) { HighQuality = true });
+                await Task.Delay(1500);
+                var q = await sharp.StopAsync();
+                var recorded = await FFmpeg.DescribeAsync("-i", store.MediaPath(q)!);
+                var hq = Path.Combine(folder, "high-quality.mp4");
+                await Exporter.ExportAsync(q, store.MediaPath(q)!, null, hq);
+                var exported = await FFmpeg.DescribeAsync("-i", hq);
+                Check(recorded.Contains("yuv444p") && exported.Contains("yuv420p"), "High quality records full colour detail and exports a video any player opens");
+                store.Delete(q.Id);
             }
 
             // A nearly still screen: one new frame every four seconds must still give a full-length, steady video.
