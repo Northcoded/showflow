@@ -1,5 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:semi="https://irihi.tech/semi"
              x:Class="Showflow.App.App"
              RequestedThemeVariant="Dark">
   <!-- Neutral greys surround the picture, so that its colours are seen as they are. Orange means "the next step".
@@ -18,47 +19,11 @@
     <SolidColorBrush x:Key="AccentHover">#FFA04A</SolidColorBrush>
     <SolidColorBrush x:Key="OnAccent">#231303</SolidColorBrush>
 
-    <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
-    <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
-    <x:Double x:Key="ControlContentThemeFontSize">14</x:Double>
-    <SolidColorBrush x:Key="ButtonBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonBackgroundPointerOver">#434347</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonBackgroundPressed">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonBackgroundDisabled">#303032</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonForegroundDisabled">#77777B</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver">#434347</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBackgroundPressed">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBorderBrush">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBorderBrushPressed">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxDropDownBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush">#4E4E53</SolidColorBrush>
-    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush">#4E4E53</SolidColorBrush>
-    <SolidColorBrush x:Key="FlyoutPresenterBackground">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="FlyoutBorderThemeBrush">#4E4E53</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBackground">#222224</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBackgroundPointerOver">#222224</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBackgroundFocused">#1E1E20</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBorderBrush">#48484C</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver">#5C5C61</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver">#434347</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBorderBrush">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderContentBackground">#222224</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderContentBorderBrush">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderDropDownBackground">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ToolTipBackground">#48484C</SolidColorBrush>
-    <SolidColorBrush x:Key="ToolTipBorderBrush">#48484C</SolidColorBrush>
+    <!-- Semi's own sizes, kept a little roomier for a desktop video editor. -->
+    <x:Double x:Key="ButtonDefaultHeight">34</x:Double>
   </Application.Resources>
   <Application.Styles>
-    <FluentTheme>
-      <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark" Accent="#FF8A1F" RegionColor="#2A2A2C" />
-      </FluentTheme.Palettes>
-    </FluentTheme>
+    <semi:SemiTheme Locale="en-US" />
 
     <Style Selector="Window">
       <Setter Property="Background" Value="{StaticResource Room}" />
@@ -140,8 +105,6 @@
     <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="#48484C" />
     </Style>
-    <Style Selector="CheckBox"><Setter Property="CornerRadius" Value="5" /></Style>
-    <Style Selector="MenuItem"><Setter Property="Padding" Value="12,8" /><Setter Property="FontSize" Value="14" /></Style>
     <Style Selector="FlyoutPresenter"><Setter Property="Padding" Value="18" /><Setter Property="MaxWidth" Value="460" /></Style>
   </Application.Styles>
 </Application>

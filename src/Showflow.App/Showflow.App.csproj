@@ -8,10 +8,10 @@
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Semi.Avalonia" Version="12.2.0" />
+    <PackageReference Include="Irihi.Ursa" Version="2.3.2" />
+    <PackageReference Include="Irihi.Ursa.Themes.Semi" Version="2.3.2" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
-    <!-- Avalonia 11 asks for a version with GHSA-xrw6-gwf8-vvr9; this is the fixed release of the same line. -->
-    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <ProjectReference Include="../Showflow.Media/Showflow.Media.csproj" />
   </ItemGroup>
   <ItemGroup>

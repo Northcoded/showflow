@@ -16,7 +16,7 @@ internal sealed class RecorderBar : Window
 
     public RecorderBar(MainWindow main)
     {
-        Title = "Showflow is recording"; Topmost = true; CanResize = false; SizeToContent = SizeToContent.WidthAndHeight; SystemDecorations = SystemDecorations.None;
+        Title = "Showflow is recording"; Topmost = true; CanResize = false; SizeToContent = SizeToContent.WidthAndHeight; WindowDecorations = Avalonia.Controls.WindowDecorations.None;
         WindowStartupLocation = WindowStartupLocation.Manual;
         if (main.Screens.Primary is { } screen) Position = new PixelPoint(screen.WorkingArea.X + (screen.WorkingArea.Width - (int)(340 * screen.Scaling)) / 2, screen.WorkingArea.Bottom - (int)(90 * screen.Scaling));
         var time = Ui.Text("0:00", 18, true); time.MinWidth = 72; time.FontFeatures = Ui.Digits; time.TextWrapping = TextWrapping.NoWrap;
