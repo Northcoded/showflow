@@ -496,7 +496,7 @@ internal sealed class EditorView : UserControl
             {
                 Shape = shape, Start = at, Duration = length, X = arrow ? a.X : x, Y = arrow ? a.Y : y, Width = arrow ? b.X - a.X : w, Height = arrow ? b.Y - a.Y : h,
                 Color = shape == AnnotationShape.Mask ? "#111111" : _color,
-                Text = shape == AnnotationShape.Text ? "Text" : shape == AnnotationShape.Step ? (_edit.Current.Events.OfType<AnnotationEvent>().Count(n => n.Shape == AnnotationShape.Step) + 1).ToString() : null
+                Text = shape == AnnotationShape.Text ? "Text" : null
             };
         }
         if (!AppSettings.Current.SeenEditorTip) AppSettings.Change(x => x with { SeenEditorTip = true });
@@ -676,11 +676,18 @@ internal sealed class EditorView : UserControl
                     items.Add(Tiles([(AnnotationShape.Mask, "Cover", (Control)Ui.Icon(Icons.Mask, 18)), (AnnotationShape.Blur, "Blur", Ui.Icon(Icons.Blur, 18)), (AnnotationShape.Pixelate, "Pixelate", Ui.Icon(Icons.Pixelate, 18))], a.Shape,
                         v => { Change<AnnotationEvent>(a.Id, x => x with { Shape = v }, "style"); Dispatcher.UIThread.Post(ShowInspector); }));
                 }
-                if (a.Shape is AnnotationShape.Text or AnnotationShape.Step)
+                if (a.Shape is AnnotationShape.Step)
+                {
+                    var stepLabel = new TextBox { Text = Steps.Label(a), Watermark = "Optional, like “Click Save”" };
+                    stepLabel.TextChanged += (_, _) => { if (stepLabel.Text != Steps.Label(a)) Change<AnnotationEvent>(a.Id, x => x with { Text = stepLabel.Text }, "text"); };
+                    items.Add(Caption($"Step {Steps.Number(_edit.Current.Events, a)} label")); items.Add(stepLabel);
+                    items.Add(Ui.Text("Steps number themselves in the order they appear, so moving or deleting one renumbers the rest.", 12, color: Ui.Faint));
+                }
+                if (a.Shape is AnnotationShape.Text)
                 {
                     var box = new TextBox { Text = a.Text, AcceptsReturn = a.Shape == AnnotationShape.Text, TextWrapping = TextWrapping.Wrap };
                     box.TextChanged += (_, _) => { if (box.Text != a.Text) Change<AnnotationEvent>(a.Id, x => x with { Text = box.Text }, "text"); };
-                    items.Add(Caption(a.Shape == AnnotationShape.Text ? "Text" : "Number")); items.Add(box);
+                    items.Add(Caption("Text")); items.Add(box);
                 }
                 if (a.Shape is not (AnnotationShape.Blur or AnnotationShape.Pixelate or AnnotationShape.Spotlight))
                 {

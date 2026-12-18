@@ -88,8 +88,9 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
 
         // Redactions first, so that boxes and labels can sit on top of them.
         foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.IsRedaction && a.IsActiveAt(t))) DrawRedaction(canvas, source, a, width, height);
-        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.Shape == AnnotationShape.Spotlight && a.IsActiveAt(t))) DrawShape(canvas, a, width, height, t, a.Id != withoutFade);
-        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => !a.IsRedaction && a.Shape != AnnotationShape.Spotlight && a.IsActiveAt(t))) DrawShape(canvas, a, width, height, t, a.Id != withoutFade);
+        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.Shape == AnnotationShape.Spotlight && a.IsActiveAt(t))) DrawShape(canvas, a, width, height, t, a.Id != withoutFade, 0);
+        foreach (var a in _events.OfType<AnnotationEvent>().Where(a => !a.IsRedaction && a.Shape != AnnotationShape.Spotlight && a.IsActiveAt(t)))
+            DrawShape(canvas, a, width, height, t, a.Id != withoutFade, a.Shape == AnnotationShape.Step ? Steps.Number(_events, a) : 0);
         if (project.ShowClicks)
             foreach (var c in _events.OfType<ClickEvent>().Where(c => Visible(c, t)))
             {
@@ -263,7 +264,7 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
 
     private static SKColor ColorOf(AnnotationEvent a) => SKColor.TryParse(a.Color, out var c) ? c : SKColors.Red;
 
-    private static void DrawShape(SKCanvas canvas, AnnotationEvent a, int w, int h, TimeSpan t, bool fades)
+    private static void DrawShape(SKCanvas canvas, AnnotationEvent a, int w, int h, TimeSpan t, bool fades, int number)
     {
         const double fade = 0.18;
         var alpha = a.Animate && fades ? Math.Clamp(Math.Min((t - a.Start).TotalSeconds, (a.End - t).TotalSeconds) / fade + 0.15, 0, 1) : 1;
@@ -313,13 +314,34 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
                 break;
             case AnnotationShape.Step:
                 var radius = Math.Max(Math.Min(r.Width, r.Height) / 2, h * 0.012f);
+                if (Steps.Label(a) is { } said) DrawCallout(canvas, said, r.MidX, r.MidY, radius, w, h, color, opacity);
+                using (var ring = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = radius * 0.14f, Color = SKColors.White.WithAlpha((byte)(opacity * 0.9)) })
+                    canvas.DrawCircle(r.MidX, r.MidY, radius, ring); // stays visible on any background
                 canvas.DrawCircle(r.MidX, r.MidY, radius, fill);
-                DrawText(canvas, string.IsNullOrWhiteSpace(a.Text) ? "1" : a.Text, r.MidX, r.MidY, radius * 1.2f, ReadableOn(color).WithAlpha(opacity), center: true);
+                var digits = Math.Max(1, number).ToString();
+                DrawText(canvas, digits, r.MidX, r.MidY, radius * (digits.Length > 1 ? 1.0f : 1.2f), ReadableOn(color).WithAlpha(opacity), center: true);
                 break;
             case AnnotationShape.Text:
                 DrawLabel(canvas, a, r, color, opacity);
                 break;
         }
+    }
+
+    /// <summary>A step's label: a pill reaching out from its number, to the right unless that runs off the picture.</summary>
+    private static void DrawCallout(SKCanvas canvas, string text, float cx, float cy, float radius, int w, int h, SKColor color, byte opacity)
+    {
+        using var paint = new SKPaint { Typeface = Font, TextSize = radius * 0.95f, IsAntialias = true, SubpixelText = true };
+        var width = Math.Min(paint.MeasureText(text), w * 0.45f);
+        while (paint.MeasureText(text) > width && text.Length > 2) text = text[..^2] + "…";
+        var pad = radius * 0.55f;
+        var length = radius + pad + width + pad;
+        var right = cx + length <= w - radius * 0.3f;
+        var pill = right ? new SKRect(cx, cy - radius * 0.78f, cx + length, cy + radius * 0.78f) : new SKRect(cx - length, cy - radius * 0.78f, cx, cy + radius * 0.78f);
+        using var back = new SKPaint { IsAntialias = true, Color = color.WithAlpha((byte)(opacity * 0.94)) };
+        canvas.DrawRoundRect(pill, pill.Height / 2, pill.Height / 2, back);
+        paint.Color = ReadableOn(color).WithAlpha(opacity);
+        var x = right ? cx + radius + pad : cx - radius - pad - width;
+        canvas.DrawText(text, x, cy + paint.TextSize * 0.36f, paint);
     }
 
     private static SKColor ReadableOn(SKColor c) => c.Red * 0.299 + c.Green * 0.587 + c.Blue * 0.114 > 150 ? SKColors.Black : SKColors.White;

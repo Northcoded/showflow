@@ -178,6 +178,23 @@ public sealed record KeyEvent : EditorEvent
 }
 
 public enum BoxStyle { Outline, Tinted, Highlight }
+/// <summary>Numbered steps count themselves in timeline order, so deleting or moving one renumbers the rest.</summary>
+public static class Steps
+{
+    public static int Number(IEnumerable<EditorEvent> events, AnnotationEvent step)
+    {
+        var n = 1;
+        foreach (var e in events)
+            if (e is AnnotationEvent { Shape: AnnotationShape.Step } other && other.Id != step.Id &&
+                (other.Start < step.Start || other.Start == step.Start && (other.X < step.X || other.X == step.X && other.Id.CompareTo(step.Id) < 0))) n++;
+        return n;
+    }
+
+    /// <summary>A step's own words, shown beside its number. Older projects stored the number itself here.</summary>
+    public static string? Label(AnnotationEvent step) =>
+        string.IsNullOrWhiteSpace(step.Text) || step.Text.Trim().All(char.IsDigit) ? null : step.Text.Trim();
+}
+
 public enum AnnotationShape { Rectangle, Circle, Arrow, Text, Spotlight, Blur, Step, Pixelate, Mask }
 
 /// <summary>Pointer position, normalized to the recorded area.</summary>

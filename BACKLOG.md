@@ -161,3 +161,6 @@ Client name and duplicating projects: **partial**. Workspaces, presets, branding
 - [x] Zooms were still blurry while playing in the editor: playback decoded 720p frames, so a 2× zoom showed 360 lines. Playback now decodes up to 1440p and draws at the size the window shows. Tested (ZoomPreviewTests, self-test).
 - [ ] Zoom sharpness is limited by the recording: a 2× zoom on a 1080p screen has only 960×540 real pixels to show. Ideas: an optional sharper upscale (Lanczos via a shader), or recording above the export size.
 - [x] Zoom panel says how far this recording stays pin-sharp in a 1080p video (recording height ÷ picture height; padding adds room). Tested (SharpZoomTests).
+- [x] Numbered steps (from ShareX): number themselves in timeline order (delete or move one and the rest renumber), optional label in a pill beside the number that flips left near the edge, white ring so they show on any background. Older projects' stored numbers are ignored. Tested (StepTests).
+- [ ] On-device text finder (from ShareX's OCR): sample frames, find emails, phone numbers and card-like numbers, suggest Cover boxes over them for their time range; also "find text in the recording". Plan: PaddleOCR models through ONNX Runtime (Windows and Linux), downloaded on first use like the speech models; nothing leaves the computer.
+- [ ] Step labels in the written guide.
