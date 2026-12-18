@@ -40,13 +40,17 @@ internal sealed class VideoView : Control
     private bool EditingZoom => !Playing && (Tool == "Zoom" || SelectedEvent is ZoomEvent);
 
     public void Show(PreviewFrame f) { _frame = f; Compose(); }
+    protected override void OnSizeChanged(SizeChangedEventArgs e) { base.OnSizeChanged(e); Compose(); }
     public TimeSpan ShownTime => _frame?.Time ?? TimeSpan.Zero;
 
     public unsafe void Compose()
     {
         if (_frame is not { } f) return;
         // The finished picture's own shape, which a background or a square or tall video changes.
-        var (ow, oh) = _edit.Current.Frame.IsPlain ? (f.Width, f.Height) : Framing.Size(_edit.Current, f.Height);
+        // Drawn only as big as the screen shows it (frames can be 1440p or more), but never below 720 lines.
+        var shown = (int)Math.Ceiling(Bounds.Height * (VisualRoot?.RenderScaling ?? 1));
+        var height = Math.Min(f.Height, Math.Max(720, shown)) & ~1;
+        var (ow, oh) = _edit.Current.Frame.IsPlain ? (Math.Max(2, (int)Math.Round((double)f.Width * height / f.Height) & ~1), height) : Framing.Size(_edit.Current, height);
         // A new bitmap size only when needed; the old one may still be on its way to the screen.
         if (_bitmap is null || _bitmap.PixelSize != new PixelSize(ow, oh))
             _bitmap = new WriteableBitmap(new PixelSize(ow, oh), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);

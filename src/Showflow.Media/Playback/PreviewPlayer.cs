@@ -17,6 +17,11 @@ public sealed class PreviewPlayer : IAsyncDisposable
     private readonly string _file;
     private RecordingProject _project;
     private readonly int _width, _height;
+    /// <summary>
+    /// Playing decodes bigger than scrubbing: zooms crop from these frames, so a 720p frame zoomed in 2× would show
+    /// only 360 lines of the screen. Up to 1440p keeps zooms sharp while playing without choking the machine.
+    /// </summary>
+    private readonly int _playWidth, _playHeight;
     private readonly double _fps;
     private CancellationTokenSource? _playing;
     private Task _playTask = Task.CompletedTask;
@@ -45,12 +50,14 @@ public sealed class PreviewPlayer : IAsyncDisposable
         }
     }
 
+    public const int PlayHeight = 1440;
     public PreviewPlayer(RecordingProject project, string file, int maxHeight = 720)
     {
         (_project, _file) = (project, file);
         _fps = Math.Min(30, project.FrameRate > 0 ? project.FrameRate : 30);
         _height = Math.Min(maxHeight, project.Height) & ~1;
         _width = Math.Max(2, (int)Math.Round((double)project.Width * _height / project.Height) & ~1);
+        (_playWidth, _playHeight) = PreviewPlayerSizes.Play(project.Width, project.Height);
     }
 
     /// <summary>Uses new cuts, speeds and volumes; restarts playback only if what is playing changed.</summary>
@@ -220,7 +227,7 @@ public sealed class PreviewPlayer : IAsyncDisposable
     private Process StartPictures(Section s)
     {
         var p = Start(["-loglevel", "error", "-ss", N(s.From), "-i", _file, "-map", "0:v:0", "-an",
-            "-vf", $"setpts=PTS/{N(s.ClipSpeed * Rate)},fps={N(_fps)}:start_time=0,tpad=stop=-1:stop_mode=clone,scale={_width}:{_height}:flags=bilinear",
+            "-vf", $"setpts=PTS/{N(s.ClipSpeed * Rate)},fps={N(_fps)}:start_time=0,tpad=stop=-1:stop_mode=clone,scale={_playWidth}:{_playHeight}:flags=bicubic",
             "-t", N(s.Length), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], output: true);
         _ = p.StandardError.ReadToEndAsync(CancellationToken.None);
         return p;
@@ -240,9 +247,9 @@ public sealed class PreviewPlayer : IAsyncDisposable
                 await using (ct.Register(p => Kill((Process)p!), current))
                     for (var i = 0; ; i++)
                     {
-                        var raw = new byte[_width * _height * 4];
+                        var raw = new byte[_playWidth * _playHeight * 4];
                         if (!await ReadFrameAsync(current.StandardOutput.BaseStream, raw, ct)) break;
-                        await output.WriteAsync((s.At + i / _fps, new(raw, _width, _height, s.From + TimeSpan.FromSeconds(i * s.ClipSpeed * Rate / _fps))), ct);
+                        await output.WriteAsync((s.At + i / _fps, new(raw, _playWidth, _playHeight, s.From + TimeSpan.FromSeconds(i * s.ClipSpeed * Rate / _fps))), ct);
                     }
                 End(current); current = null;
             }
@@ -311,5 +318,15 @@ public sealed class PreviewPlayer : IAsyncDisposable
         _closed.Cancel();
         await _playTask;
         await _seeker;
+    }
+}
+
+/// <summary>How big playing decodes, for a recording of this size.</summary>
+public static class PreviewPlayerSizes
+{
+    public static (int Width, int Height) Play(int width, int height)
+    {
+        var h = Math.Max(2, Math.Min(PreviewPlayer.PlayHeight, height) & ~1);
+        return (Math.Max(2, (int)Math.Round((double)width * h / height) & ~1), h);
     }
 }
