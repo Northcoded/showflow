@@ -176,10 +176,23 @@ public sealed record AnnotationEvent : EditorEvent
     {
         if (Path is not { Count: > 0 } path) return this;
         var s = t.TotalSeconds;
-        if (s <= path[0].T) return this with { X = path[0].X, Y = path[0].Y };
-        if (s >= path[^1].T) return this with { X = path[^1].X, Y = path[^1].Y };
+        AnnotationEvent Place(PathPoint q) => this with { X = q.X, Y = q.Y, Width = Math.Max(Width, q.W), Height = Math.Max(Height, q.H) };
+        if (s <= path[0].T) return Place(path[0]);
+        if (s >= path[^1].T) return Place(path[^1]);
         var i = path.FindIndex(q => q.T > s);
         var (a, b) = (path[i - 1], path[i]);
+        if (a.W > 0 || a.H > 0 || b.W > 0 || b.H > 0) // unsure on either side: cover all of both
+        {
+            AnnotationEvent pa = Place(a), pb = Place(b);
+            double ux = Math.Min(pa.X, pb.X), uy = Math.Min(pa.Y, pb.Y);
+            return this with { X = ux, Y = uy, Width = Math.Max(pa.X + pa.Width, pb.X + pb.Width) - ux, Height = Math.Max(pa.Y + pa.Height, pb.Y + pb.Height) - uy };
+        }
+        // A jump (a mouse-wheel scroll) happens at some moment in between, not gradually: cover both places until then.
+        if (Math.Abs(b.Y - a.Y) > Height * 0.5 || Math.Abs(b.X - a.X) > Width * 0.5)
+        {
+            double x = Math.Min(a.X, b.X), y = Math.Min(a.Y, b.Y);
+            return this with { X = x, Y = y, Width = Math.Max(a.X, b.X) + Width - x, Height = Math.Max(a.Y, b.Y) + Height - y };
+        }
         var f = b.T > a.T ? (s - a.T) / (b.T - a.T) : 0;
         return this with { X = a.X + (b.X - a.X) * f, Y = a.Y + (b.Y - a.Y) * f };
     }
@@ -200,7 +213,8 @@ public sealed record KeyEvent : EditorEvent
 }
 
 public enum BoxStyle { Outline, Tinted, Highlight }
-public sealed record PathPoint(double T, double X, double Y);
+/// <summary>A box's place at a moment. W and H, when set, make it larger there: where following it was unsure, it covers both guesses.</summary>
+public sealed record PathPoint(double T, double X, double Y, double W = 0, double H = 0);
 
 /// <summary>Numbered steps count themselves in timeline order, so deleting or moving one renumbers the rest.</summary>
 public static class Steps

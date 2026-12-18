@@ -291,7 +291,7 @@ public static partial class PrivateText
                             var b = line.Box;
                             double x = (b.Left + b.Width * from) / p.Width, wd = b.Width * (to - from) / p.Width;
                             // A little extra round each find, since letters differ in width.
-                            var spare = b.Height * 0.4 / p.Width;
+                            var spare = b.Height * 0.8 / p.Width;
                             var key = new string(line.Text.Substring((int)(from * line.Text.Length), Math.Max(1, (int)((to - from) * line.Text.Length))).Where(char.IsLetterOrDigit).ToArray());
                             seen.Add((t, kind, key, Math.Max(0, x - spare), (double)b.Top / p.Height, Math.Min(1, wd + 2 * spare), (double)b.Height / p.Height));
                         }
@@ -311,7 +311,7 @@ public static partial class PrivateText
                 for (var i = 0; i < tracks.Count; i++)
                 {
                     var last = tracks[i][^1];
-                    if (taken.Contains(i) || last.Key != x.Key || last.T < x.T - TimeSpan.FromSeconds(every * 1.5)) continue;
+                    if (taken.Contains(i) || !SameText(last.Key, x.Key) || last.T < x.T - TimeSpan.FromSeconds(every * 1.5)) continue;
                     var d = Math.Abs(last.X - x.X) + Math.Abs(last.Y - x.Y);
                     if (d < bestDistance) { bestDistance = d; best = i; }
                 }
@@ -328,7 +328,8 @@ public static partial class PrivateText
             var track = tracks[i];
             var start = track[0].T - TimeSpan.FromSeconds(every); if (start < TimeSpan.Zero) start = TimeSpan.Zero;
             var end = track[^1].T + TimeSpan.FromSeconds(every); if (end > p.Duration) end = p.Duration;
-            double w = track.Max(x => x.W), h = track.Max(x => x.H);
+            // The usual size, not the largest: one misreading that runs a word into the email shouldn't widen it everywhere.
+            double w = Median(track.Select(x => x.W)), h = Median(track.Select(x => x.H));
             var moved = track.Any(x => Math.Abs(x.X - track[0].X) > 0.004 || Math.Abs(x.Y - track[0].Y) > 0.004);
             var find = new PrivateFind(track[0].Kind, track[0].X, track[0].Y, w, h, start, end);
             if (moved || await MovesAsync(file, p, start, end, ct))
@@ -340,6 +341,28 @@ public static partial class PrivateText
             progress?.Report(0.8 + 0.2 * (i + 1) / tracks.Count);
         }
         return finds;
+    }
+
+    private static double Median(IEnumerable<double> v) { var s = v.OrderBy(x => x).ToList(); return s[s.Count / 2]; }
+
+    /// <summary>
+    /// Whether two readings are the same detail. The reader sometimes runs a word into it or misreads a letter, which
+    /// mustn't split one email into two covers.
+    /// </summary>
+    public static bool SameText(string a, string b)
+    {
+        if (a == b) return true;
+        // Numbers must match exactly: two phone numbers a digit apart are two different people.
+        if (a.All(char.IsDigit) || b.All(char.IsDigit)) return false;
+        if (Math.Min(a.Length, b.Length) >= 6 && (a.EndsWith(b, StringComparison.Ordinal) || b.EndsWith(a, StringComparison.Ordinal) || a.Contains(b, StringComparison.Ordinal) || b.Contains(a, StringComparison.Ordinal))) return true;
+        if (Math.Abs(a.Length - b.Length) > 2 || a.Length < 8) return false;
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (var i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (var j = 0; j <= b.Length; j++) d[0, j] = j;
+        for (var i = 1; i <= a.Length; i++)
+            for (var j = 1; j <= b.Length; j++)
+                d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1));
+        return d[a.Length, b.Length] <= 2;
     }
 
     /// <summary>Whether anything on screen changes between two moments, checked at the start, middle and end.</summary>
