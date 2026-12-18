@@ -639,8 +639,8 @@ internal sealed class EditorView : UserControl
         if (e is not null)
         {
             var id = e.Id;
-            var name = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Circle => "Circle", AnnotationShape.Step => "Step", AnnotationShape.Arrow => "Arrow", AnnotationShape.Text => "Text", AnnotationShape.Spotlight => "Spotlight", _ => "Hidden area" }, ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", _ => "Item" };
-            var icon = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => Icons.Box, AnnotationShape.Circle => Icons.Circle, AnnotationShape.Step => Icons.Step, AnnotationShape.Arrow => Icons.Arrow, AnnotationShape.Text => Icons.Text, AnnotationShape.Spotlight => Icons.Spotlight, _ => Icons.Hide }, ZoomEvent => Icons.Zoom, MarkerEvent => Icons.Marker, CaptionEvent => Icons.Captions, _ => Icons.Mic };
+            var name = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Circle => "Circle", AnnotationShape.Step => "Step", AnnotationShape.Arrow => "Arrow", AnnotationShape.Text => "Text", AnnotationShape.Spotlight => "Spotlight", _ => "Hidden area" }, ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", KeyEvent => "Shortcut", _ => "Item" };
+            var icon = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => Icons.Box, AnnotationShape.Circle => Icons.Circle, AnnotationShape.Step => Icons.Step, AnnotationShape.Arrow => Icons.Arrow, AnnotationShape.Text => Icons.Text, AnnotationShape.Spotlight => Icons.Spotlight, _ => Icons.Hide }, ZoomEvent => Icons.Zoom, MarkerEvent => Icons.Marker, CaptionEvent => Icons.Captions, KeyEvent => Icons.Keyboard, _ => Icons.Mic };
             var tile = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(7), Background = AppTheme.Surface2, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1),
                 Child = Ui.Icon(icon, 15, e is AnnotationEvent { IsRedaction: false } an && Color.TryParse(an.Color, out var ac) && an.Color != "#111111" ? new SolidColorBrush(ac) : AppTheme.Text) };
             ((Control)tile.Child).HorizontalAlignment = HorizontalAlignment.Center;
@@ -712,6 +712,11 @@ internal sealed class EditorView : UserControl
                 var notes = new TextBox { Text = m.Notes, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 }; notes.TextChanged += (_, _) => { if ((notes.Text ?? "") != (m.Notes ?? "")) Change<MarkerEvent>(m.Id, x => x with { Notes = notes.Text }, "notes"); };
                 items.Add(Caption("Chapter title")); items.Add(label); items.Add(Caption("Step for the guide")); items.Add(notes);
                 if (Captions.SaidAt(p, m) is { Length: > 0 } said) { var use = Ui.Button("Use what was said", () => { Change<MarkerEvent>(m.Id, x => x with { Notes = said }, "said"); ShowInspector(); }, said); use.Classes.Add("small"); items.Add(use); }
+                break;
+            case KeyEvent k:
+                var keys = new TextBox { Text = k.Keys }; keys.TextChanged += (_, _) => { if (keys.Text != k.Keys) Change<KeyEvent>(k.Id, x => x with { Keys = keys.Text ?? "" }, "keys"); };
+                items.Add(Caption("Keys")); items.Add(keys);
+                items.Add(Ui.Text("Shown as key badges. Write each key between + signs, like Ctrl+Shift+S.", 12, color: Ui.Faint));
                 break;
             case CaptionEvent c:
                 var words = new TextBox { Text = c.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80 }; words.TextChanged += (_, _) => { if (words.Text != c.Text) Change<CaptionEvent>(c.Id, x => x with { Text = words.Text ?? "" }, "caption"); };
@@ -785,6 +790,7 @@ internal sealed class EditorView : UserControl
         about.AcceptsReturn = true; about.TextWrapping = TextWrapping.Wrap; about.MinHeight = 64; about.Watermark = "A few sentences about the video. Goes at the top of the guide.";
         items.Add(new StackPanel { Spacing = 4, Children = { new TextBlock { Text = "Summary", FontSize = 12, Foreground = AppTheme.Text3 }, about } });
         if (Captions.Of(p).Any()) items.Add(Pair("Show captions in the video", Switch("Show captions in the video", p.BurnCaptions, v => _edit.Apply(_edit.Current with { BurnCaptions = v }))));
+        if (p.Events.OfType<KeyEvent>().Any()) items.Add(Pair("Show keyboard shortcuts", Switch("Show keyboard shortcuts", p.ShowKeys, v => _edit.Apply(_edit.Current with { ShowKeys = v }))));
         if (p.Events.OfType<ClickEvent>().Any()) items.Add(Pair("Show mouse clicks", Switch("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v }))));
 
         // A background and a frame around the recording, and the video's shape.

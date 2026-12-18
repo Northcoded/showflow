@@ -31,6 +31,7 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         AnnotationEvent a => a.IsActiveAt(t),
         CaptionEvent c => project.BurnCaptions && c.IsActiveAt(t) && !string.IsNullOrWhiteSpace(c.Text),
         ClickEvent c => project.ShowClicks && t >= c.Start && t < c.Start + Ripple,
+        KeyEvent k => project.ShowKeys && k.IsActiveAt(t) && k.Keys.Length > 0,
         _ => false
     };
 
@@ -112,7 +113,45 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
     /// <summary>Captions belong to the finished picture, so the camera does not move them.</summary>
     private void DrawCaptions(SKCanvas canvas, int width, int height, TimeSpan t)
     {
-        if (_events.OfType<CaptionEvent>().LastOrDefault(c => Visible(c, t)) is { } caption) DrawCaption(canvas, caption.Text, width, height);
+        var caption = _events.OfType<CaptionEvent>().LastOrDefault(c => Visible(c, t));
+        if (caption is not null) DrawCaption(canvas, caption.Text, width, height);
+        if (_events.OfType<KeyEvent>().LastOrDefault(k => Visible(k, t)) is { } keys) DrawKeys(canvas, keys, width, height, t, top: caption is not null);
+    }
+
+    /// <summary>
+    /// A shortcut as keycaps, like Cap and Screen Studio show them: one dark key per part, along the bottom
+    /// (or the top while a caption is showing), easing in and out.
+    /// </summary>
+    private static void DrawKeys(SKCanvas canvas, KeyEvent k, int width, int height, TimeSpan t, bool top)
+    {
+        var parts = k.Keys.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (k.Keys.EndsWith("++")) parts = [.. parts, "+"];
+        if (parts.Length == 0) return;
+        var shown = Math.Clamp(Math.Min((t - k.Start).TotalSeconds / 0.12, (k.End - t).TotalSeconds / 0.2), 0, 1);
+        var eased = shown * shown * (3 - 2 * shown);
+        var alpha = (byte)Math.Round(255 * eased);
+        var size = Math.Min(height * 0.036f, width * 0.04f);
+        using var text = new SKPaint { Typeface = Font, TextSize = size, IsAntialias = true, SubpixelText = true, Color = SKColors.White.WithAlpha(alpha) };
+        var pad = size * 0.55f; var gap = size * 0.35f; var keyHeight = size * 1.75f; var corner = size * 0.32f;
+        var widths = parts.Select(p => Math.Max(keyHeight, text.MeasureText(p) + 2 * pad)).ToArray();
+        var total = widths.Sum() + gap * (parts.Length - 1);
+        var x = (width - total) / 2;
+        var margin = height * 0.07f;
+        var rise = (float)(1 - eased) * size * 0.5f;
+        var y = top ? margin - rise : height - margin - keyHeight + rise;
+        using var face = new SKPaint { IsAntialias = true, Color = new SKColor(24, 24, 28).WithAlpha((byte)(alpha * 0.92)) };
+        using var edge = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Math.Max(1, size * 0.05f), Color = SKColors.White.WithAlpha((byte)(alpha * 0.2)) };
+        using var under = new SKPaint { IsAntialias = true, Color = SKColors.Black.WithAlpha((byte)(alpha * 0.55)) };
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var r = SKRect.Create(x, y, widths[i], keyHeight);
+            canvas.DrawRoundRect(SKRect.Create(r.Left, r.Top + size * 0.12f, r.Width, r.Height), corner, corner, under); // the key's depth
+            canvas.DrawRoundRect(r, corner, corner, face);
+            canvas.DrawRoundRect(r, corner, corner, edge);
+            var tw = text.MeasureText(parts[i]);
+            canvas.DrawText(parts[i], r.MidX - tw / 2, r.MidY + size * 0.36f, text);
+            x += widths[i] + gap;
+        }
     }
 
     /// <summary>

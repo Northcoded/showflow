@@ -230,6 +230,11 @@ internal sealed class SettingsWindow : Window
                 Row("Pointer", "Sharp leaves the pointer out of the picture and draws it fresh: crisp in zooms, and you can resize it, smooth it or hide it afterwards.",
                     Choose([(Media.Capture.PointerMode.Redrawn, "Sharp"), (Media.Capture.PointerMode.InVideo, "In the video"), (Media.Capture.PointerMode.Hidden, "Hidden")], HomeView.PointerSetting(s),
                         v => AppSettings.Change(x => x with { HidePointer = v == Media.Capture.PointerMode.Hidden, PointerInVideo = v == Media.Capture.PointerMode.InVideo })))),
+            Section("Keyboard",
+                Media.Capture.ShortcutReader.Supported
+                    ? Row("Show keyboard shortcuts in the video", "Shortcuts like Ctrl+S appear as key badges. Only keys held with Ctrl, Alt or the Windows key are noted, never ordinary typing or passwords.",
+                        Toggle("Show keyboard shortcuts in the video", s.NoteShortcuts, v => AppSettings.Change(x => x with { NoteShortcuts = v })))
+                    : new TextBlock { Text = "Showing keyboard shortcuts isn’t possible on Wayland: the desktop doesn’t let apps see the keyboard.", Foreground = AppTheme.Text3, FontSize = 13, TextWrapping = TextWrapping.Wrap }),
             Section("On Linux",
                 Row("Explain the share window before it opens", "Your desktop asks what to share each time you record.", Toggle("Explain the share window", !s.SkipWaylandTip, v => AppSettings.Change(x => x with { SkipWaylandTip = !v })))));
     }

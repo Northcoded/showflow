@@ -9,7 +9,7 @@ namespace Showflow.Core;
 /// </summary>
 public sealed record RecordingProject
 {
-    public const int CurrentSchema = 4;
+    public const int CurrentSchema = 5;
     public int SchemaVersion { get; init; } = CurrentSchema;
     public Guid Id { get; init; } = Guid.NewGuid();
     public string Title { get; init; } = "Untitled recording";
@@ -37,6 +37,8 @@ public sealed record RecordingProject
     public bool ShowClicks { get; init; } = true;
     /// <summary>True when the pointer was left out of the picture while recording, so Showflow draws it sharp at any zoom.</summary>
     public bool PointerRedrawn { get; init; }
+    /// <summary>Shows keyboard shortcuts noted while recording as key badges.</summary>
+    public bool ShowKeys { get; init; } = true;
     public PointerStyle Pointer { get; init; } = new();
     /// <summary>A background around the recording, rounded corners, a shadow, and the video's shape.</summary>
     public FrameStyle Frame { get; init; } = new();
@@ -89,6 +91,7 @@ public sealed record ExportSettings
 [JsonDerivedType(typeof(ClickEvent), "click")]
 [JsonDerivedType(typeof(CaptionEvent), "caption")]
 [JsonDerivedType(typeof(VoiceoverEvent), "voiceover")]
+[JsonDerivedType(typeof(KeyEvent), "key")]
 public abstract record EditorEvent
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -164,6 +167,16 @@ public sealed record AnnotationEvent : EditorEvent
     public BoxStyle Style { get; init; }
     [JsonIgnore] public bool IsRedaction => Shape is AnnotationShape.Blur or AnnotationShape.Pixelate or AnnotationShape.Mask;
 }
+/// <summary>
+/// A keyboard shortcut pressed while recording, like "Ctrl+S", shown as key badges. Only shortcuts that use
+/// Ctrl, Alt or the Windows/Super key are ever noted, never ordinary typing.
+/// </summary>
+public sealed record KeyEvent : EditorEvent
+{
+    public string Keys { get; init; } = "";
+    public KeyEvent() => Duration = TimeSpan.FromSeconds(1.4);
+}
+
 public enum BoxStyle { Outline, Tinted, Highlight }
 public enum AnnotationShape { Rectangle, Circle, Arrow, Text, Spotlight, Blur, Step, Pixelate, Mask }
 

@@ -10,8 +10,11 @@ namespace Showflow.Media.Capture;
 /// Besides the position it notes which pointer was showing: the standard ones by name, so they can be redrawn as
 /// shapes, and a picture of anything else.
 /// </summary>
-internal sealed class CursorTracker(CaptureSource source, Func<TimeSpan?> clock) : IDisposable
+internal sealed class CursorTracker(CaptureSource source, Func<TimeSpan?> clock, bool shortcuts = false) : IDisposable
 {
+    /// <summary>Keyboard shortcuts, only when asked for (see <see cref="Shortcuts"/>).</summary>
+    public List<KeyEvent> Keys { get; } = [];
+    private readonly ShortcutReader? _shortcuts = shortcuts && ShortcutReader.Supported ? new() : null;
     private readonly CancellationTokenSource _stop = new();
     private Thread? _thread;
     public List<CursorSample> Samples { get; } = [];
@@ -40,6 +43,8 @@ internal sealed class CursorTracker(CaptureSource source, Func<TimeSpan?> clock)
         var held = 0;
         while (!_stop.Token.WaitHandle.WaitOne(8))
         {
+            if (_shortcuts?.Read(display) is { } combo && clock() is { } kt)
+                lock (Samples) Keys.Add(new KeyEvent { Start = kt, Keys = combo });
             if (Read(display) is not var (px, py, buttons, x, y, w, h) || clock() is not { } t) continue;
             double nx = (px - x) / (double)w, ny = (py - y) / (double)h;
             var inside = nx is >= 0 and <= 1 && ny is >= 0 and <= 1;

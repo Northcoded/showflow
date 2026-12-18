@@ -14,6 +14,8 @@ public sealed record RecordingOptions(CaptureSource Source)
     public int FrameRate { get; init; } = 30;
     public bool HighQuality { get; init; }
     public PointerMode Pointer { get; init; } = PointerMode.Redrawn;
+    /// <summary>Note keyboard shortcuts (only ones with Ctrl, Alt or Win/Super) to show as key badges.</summary>
+    public bool Shortcuts { get; init; }
 }
 /// <summary>
 /// Redrawn: left out of the picture and drawn by Showflow, sharp at any zoom and changeable later.
@@ -80,7 +82,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             CheckDisk();
             if (FreeBytes < StopBelow) throw new MediaException("There is less than 500 MB free where recordings are saved.");
             _lock = new FileStream(LockPath(store, _project.Id), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-            _cursor = new CursorTracker(options.Source, () => State == RecorderState.Recording ? Elapsed : null);
+            _cursor = new CursorTracker(options.Source, () => State == RecorderState.Recording ? Elapsed : null, options.Shortcuts);
             // On Wayland, whether the desktop can send the pointer separately is only known once it answers.
             _redraw = options.Pointer == PointerMode.Redrawn && (CursorTracker.CanRedraw || CaptureSources.IsWayland && TestSource is null);
             await StartPartAsync(ct);
@@ -330,7 +332,8 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             {
                 // The click on Showflow's own Stop button is not part of the walkthrough.
                 var clicks = _cursor.Clicks.Where(c => c.Start < _before - TimeSpan.FromSeconds(0.6)).ToList();
-                _project = _project with { Events = [.. _project.Events, .. clicks] };
+                var keys = _cursor.Keys.Where(k => k.Start < _before - TimeSpan.FromSeconds(0.3)).ToList();
+                _project = _project with { Events = [.. _project.Events, .. clicks, .. keys] };
                 if (_cursor.Samples.Count > 1)
                 {
                     File.WriteAllText(Path.Combine(store.FolderOf(_project.Id), "cursor.json"), JsonSerializer.Serialize(_cursor.Samples));

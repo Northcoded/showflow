@@ -152,3 +152,9 @@ Client name and duplicating projects: **partial**. Workspaces, presets, branding
 - Vulnerable `Tmds.DBus.Protocol` 0.21.2 (GHSA-xrw6-gwf8-vvr9): fixed, pinned to 0.21.3. Remove the pin when Avalonia asks for it itself.
 - The EXE is not code-signed, so Windows SmartScreen may warn.
 - The repository has no licence yet. Showflow ships a GPL build of FFmpeg as a separate program; see `packaging/THIRD-PARTY.md`.
+
+## 13. Ideas taken from Cap and OpenScreen
+
+- [x] Background and frame: wallpapers, colour, padding, corners, shadow, video shape (16:9, 1:1, 9:16, 4:5). Guide screenshots stay plain. Tested (FrameTests).
+- [x] Click effects and pointer looks: the pointer dips on each click; Dark, Light and Dot looks. Tested (PointerTests).
+- [x] Show keys pressed: opt-in (Settings › Recording › Keyboard). Only keys held with Ctrl, Alt or the Windows key are noted, never plain typing; AltGr is ignored so typed symbols like @ never show. Drawn as keycaps at the bottom, moved to the top while a caption shows. Keys row on the timeline; each shortcut can be edited or deleted. Windows and X11 only, since Wayland doesn't let apps see the keyboard. Tested (KeyTests). Not yet checked on a real Windows desktop.

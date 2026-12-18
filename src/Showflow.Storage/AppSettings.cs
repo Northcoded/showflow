@@ -16,6 +16,8 @@ public sealed record AppSettings
     public bool HidePointer { get; init; }
     /// <summary>Records the pointer as part of the picture instead of redrawing it.</summary>
     public bool PointerInVideo { get; init; }
+    /// <summary>Notes keyboard shortcuts while recording, to show as key badges. Off unless turned on.</summary>
+    public bool NoteShortcuts { get; init; }
     public bool SeenEditorTip { get; init; }
     /// <summary>The Ollama server the user chose, like http://localhost:11434. Null means the assistant is off.</summary>
     public string? AssistantServer { get; init; }

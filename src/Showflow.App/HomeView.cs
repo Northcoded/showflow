@@ -238,7 +238,7 @@ internal sealed class HomeView : UserControl
         {
             await _main.RecordAsync(new RecordingOptions(source)
             {
-                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
+                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Shortcuts = s.NoteShortcuts, Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
             });
         }
         finally { _starting = false; }
