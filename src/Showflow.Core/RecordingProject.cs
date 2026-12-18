@@ -38,6 +38,8 @@ public sealed record RecordingProject
     /// <summary>True when the pointer was left out of the picture while recording, so Showflow draws it sharp at any zoom.</summary>
     public bool PointerRedrawn { get; init; }
     public PointerStyle Pointer { get; init; } = new();
+    /// <summary>A background around the recording, rounded corners, a shadow, and the video's shape.</summary>
+    public FrameStyle Frame { get; init; } = new();
     /// <summary>How tall the pointer was on screen, in recording pixels (32 at 100% display scaling).</summary>
     public double PointerPixels { get; init; } = 32;
     /// <summary>Draws the captions into the picture, in the preview and in the exported video.</summary>
@@ -174,6 +176,26 @@ public readonly record struct CursorSample(double T, double X, double Y, int Sha
 
 /// <summary>The standard pointers, drawn by Showflow at any size.</summary>
 public enum PointerKind { Arrow = 0, Text = 1, Hand = 2, Wait = 3, Crosshair = 4, ResizeHorizontal = 5, ResizeVertical = 6, ResizeDiagonal = 7, ResizeOtherDiagonal = 8, Move = 9, NotAllowed = 10, Busy = 11 }
+
+public enum Backdrop { None, Wallpaper, Color }
+/// <summary>The finished video's shape. Auto keeps the recording's own.</summary>
+public enum AspectRatio { Auto, Wide, Square, Tall, Portrait }
+
+/// <summary>The recording set on a background, as a card with rounded corners and a soft shadow.</summary>
+public sealed record FrameStyle
+{
+    public Backdrop Backdrop { get; init; }
+    /// <summary>One of the built-in wallpapers (see Framing.Wallpapers).</summary>
+    public int Wallpaper { get; init; }
+    public string Color { get; init; } = "#1E1E22";
+    /// <summary>Space around the recording, as a share of the video's height.</summary>
+    public double Padding { get; init; } = 0.06;
+    /// <summary>Corner rounding, as a share of the video's height.</summary>
+    public double Corners { get; init; } = 0.014;
+    public bool Shadow { get; init; } = true;
+    public AspectRatio Aspect { get; init; }
+    public bool IsPlain => Backdrop == Backdrop.None && Aspect == AspectRatio.Auto;
+}
 
 /// <summary>How a redrawn pointer looks in the finished video.</summary>
 public sealed record PointerStyle

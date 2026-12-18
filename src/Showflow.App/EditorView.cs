@@ -787,6 +787,59 @@ internal sealed class EditorView : UserControl
         if (Captions.Of(p).Any()) items.Add(Pair("Show captions in the video", Switch("Show captions in the video", p.BurnCaptions, v => _edit.Apply(_edit.Current with { BurnCaptions = v }))));
         if (p.Events.OfType<ClickEvent>().Any()) items.Add(Pair("Show mouse clicks", Switch("Show mouse clicks", p.ShowClicks, v => _edit.Apply(_edit.Current with { ShowClicks = v }))));
 
+        // A background and a frame around the recording, and the video's shape.
+        {
+            var f = p.Frame;
+            void SetFrame(Func<FrameStyle, FrameStyle> change, string key, bool redraw = false)
+            {
+                _fromInspector = true;
+                try { _edit.Apply(_edit.Current with { Frame = change(_edit.Current.Frame) }, "frame-" + key); } finally { _fromInspector = false; }
+                if (redraw) ShowInspector();
+            }
+            items.Add(Caption("Background"));
+            var row = new WrapPanel { ItemSpacing = 6, LineSpacing = 6 };
+            Button Swatch(IBrush fill, string name, bool chosen, Action pick)
+            {
+                var dot = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), Background = fill, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1) };
+                var ring = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(17), BorderThickness = new Thickness(2), BorderBrush = chosen ? AppTheme.Text : Brushes.Transparent, Child = dot };
+                var b = new Button { Classes = { "ghost" }, Width = 36, Height = 36, Padding = new Thickness(0), CornerRadius = new CornerRadius(18), Content = ring };
+                ToolTip.SetTip(b, name); Avalonia.Automation.AutomationProperties.SetName(b, "Background: " + name);
+                b.Click += (_, _) => pick();
+                return b;
+            }
+            var none = Swatch(Brushes.Transparent, "None", f.Backdrop == Backdrop.None, () => SetFrame(x => x with { Backdrop = Backdrop.None }, "bg", true));
+            ((Border)((Border)none.Content!).Child!).Child = Ui.Icon(Icons.Close, 14, AppTheme.Text3);
+            row.Children.Add(none);
+            for (var w = 0; w < Framing.Wallpapers.Length; w++)
+            {
+                var (name, colors) = Framing.Wallpapers[w]; var k = w;
+                var stops = new GradientStops(); for (var c = 0; c < colors.Length; c++) stops.Add(new GradientStop(Color.Parse(colors[c]), colors.Length == 1 ? 0 : c / (double)(colors.Length - 1)));
+                row.Children.Add(Swatch(new LinearGradientBrush { StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(1, 1, RelativeUnit.Relative), GradientStops = stops },
+                    name, f.Backdrop == Backdrop.Wallpaper && f.Wallpaper == k, () => SetFrame(x => x with { Backdrop = Backdrop.Wallpaper, Wallpaper = k }, "bg", true)));
+            }
+            foreach (var (c, name) in new[] { ("#0E0E10", "Black"), ("#F2F2F4", "White") })
+                row.Children.Add(Swatch(new SolidColorBrush(Color.Parse(c)), name, f.Backdrop == Backdrop.Color && f.Color == c, () => SetFrame(x => x with { Backdrop = Backdrop.Color, Color = c }, "bg", true)));
+            items.Add(row);
+            if (f.Backdrop != Backdrop.None)
+            {
+                items.Add(Amount("Padding", f.Padding * 100, 0, 20, v => $"{v:0}%", v => SetFrame(x => x with { Padding = Math.Round(v) / 100 }, "pad")));
+                items.Add(Amount("Corners", f.Corners * 1000, 0, 60, v => v < 0.5 ? "Square" : $"{v / 10:0.0}%", v => SetFrame(x => x with { Corners = Math.Round(v) / 1000 }, "round")));
+                items.Add(Pair("Shadow", Switch("Shadow", f.Shadow, v => SetFrame(x => x with { Shadow = v }, "shadow"))));
+            }
+            items.Add(Caption("Video shape"));
+            var shapes = new Grid { ColumnSpacing = 4 };
+            (AspectRatio A, string Name, string Tip)[] options = [(AspectRatio.Auto, "Auto", "The recording's own shape"), (AspectRatio.Wide, "16:9", "YouTube and presentations"), (AspectRatio.Square, "1:1", "Square, for social posts"), (AspectRatio.Tall, "9:16", "Tall, for phones and Shorts"), (AspectRatio.Portrait, "4:5", "Portrait, for social feeds")];
+            for (var o = 0; o < options.Length; o++)
+            {
+                shapes.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+                var (a, name, tip) = options[o];
+                var b = new Button { Classes = { "tab" }, Content = name, FontSize = 12, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch };
+                b.Classes.Set("on", f.Aspect == a); ToolTip.SetTip(b, tip);
+                b.Click += (_, _) => SetFrame(x => x with { Aspect = a }, "aspect", true);
+                Grid.SetColumn(b, o); shapes.Children.Add(b);
+            }
+            items.Add(new Border { Classes = { "track" }, Child = shapes });
+        }
         if (p.PointerRedrawn)
         {
             // The pointer was left out of the picture, so how it looks can still change.

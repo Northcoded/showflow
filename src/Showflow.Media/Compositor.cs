@@ -21,7 +21,7 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
     public CameraView ViewAt(TimeSpan t) => Camera.At(_events, t, cursor);
 
     /// <summary>True when the recorded frame can be used exactly as it is.</summary>
-    public bool IsUntouched(TimeSpan t) => ViewAt(t).IsFull && !_events.Any(e => Visible(e, t)) && PointerAt(t) is null;
+    public bool IsUntouched(TimeSpan t) => project.Frame.IsPlain && ViewAt(t).IsFull && !_events.Any(e => Visible(e, t)) && PointerAt(t) is null;
 
     /// <summary>The redrawn pointer at a moment, or null when there is none to draw.</summary>
     public Pointer.State? PointerAt(TimeSpan t) => project.PointerRedrawn && cursor is { Count: > 0 } ? Pointer.At(cursor, project.Pointer, t.TotalSeconds) : null;
@@ -33,15 +33,56 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         _ => false
     };
 
-    public void Draw(SKCanvas canvas, SKBitmap source, int width, int height, TimeSpan t, bool ignoreZoom = false, Guid? withoutFade = null)
+    /// <summary>
+    /// Draws the finished picture at width × height: the background and frame if there are any, and the recording
+    /// with its zoom, markup and pointer inside.
+    /// </summary>
+    public void Draw(SKCanvas canvas, SKBitmap source, int width, int height, TimeSpan t, bool ignoreZoom = false, Guid? withoutFade = null, bool plain = false)
+    {
+        if (project.Frame.IsPlain || plain) { DrawContent(canvas, source, width, height, t, ignoreZoom, withoutFade); DrawCaptions(canvas, width, height, t); return; }
+        var box = Framing.Content(project, width, height);
+        DrawBackdrop(canvas, width, height);
+        var rect = SKRect.Create((float)box.X, (float)box.Y, (float)box.Width, (float)box.Height);
+        var round = project.Frame.Backdrop == Backdrop.None ? 0 : (float)(Math.Clamp(project.Frame.Corners, 0, 0.1) * Math.Min(width, height));
+        if (project.Frame.Shadow && project.Frame.Backdrop != Backdrop.None)
+        {
+            using var shadow = new SKPaint { IsAntialias = true, Color = SKColors.Black.WithAlpha(110), MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, height * 0.018f) };
+            canvas.DrawRoundRect(SKRect.Create(rect.Left, rect.Top + height * 0.012f, rect.Width, rect.Height), round, round, shadow);
+        }
+        canvas.Save();
+        canvas.ClipRoundRect(new SKRoundRect(rect, round), antialias: true);
+        canvas.Translate(rect.Left, rect.Top);
+        DrawContent(canvas, source, Math.Max(1, (int)Math.Round(box.Width)), Math.Max(1, (int)Math.Round(box.Height)), t, ignoreZoom, withoutFade);
+        canvas.Restore();
+        DrawCaptions(canvas, width, height, t);
+    }
+
+    private void DrawBackdrop(SKCanvas canvas, int width, int height)
+    {
+        var f = project.Frame;
+        var full = SKRect.Create(0, 0, width, height);
+        if (f.Backdrop == Backdrop.Wallpaper)
+        {
+            var colors = Framing.Wallpapers[Math.Clamp(f.Wallpaper, 0, Framing.Wallpapers.Length - 1)].Colors.Select(SKColor.Parse).ToArray();
+            using var paint = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(width, height), colors, SKShaderTileMode.Clamp), IsDither = true };
+            canvas.DrawRect(full, paint);
+            // A soft light in one corner so the gradient doesn't look flat.
+            using var glow = new SKPaint { Shader = SKShader.CreateRadialGradient(new SKPoint(width * 0.2f, height * 0.1f), Math.Max(width, height) * 0.7f, [SKColors.White.WithAlpha(46), SKColors.White.WithAlpha(0)], SKShaderTileMode.Clamp), IsDither = true };
+            canvas.DrawRect(full, glow);
+        }
+        else canvas.DrawColor(f.Backdrop == Backdrop.Color && SKColor.TryParse(f.Color, out var c) ? c : SKColors.Black, SKBlendMode.Src);
+    }
+
+    private void DrawContent(SKCanvas canvas, SKBitmap source, int width, int height, TimeSpan t, bool ignoreZoom, Guid? withoutFade)
     {
         var view = ignoreZoom ? CameraView.Full : ViewAt(t);
+        var start = canvas.TotalMatrix;
         canvas.Save();
         // Everything is drawn in output pixels of the un-zoomed picture, then the camera is applied to all of it.
         canvas.Scale((float)view.Scale);
         canvas.Translate((float)(-(view.X - 0.5 / view.Scale) * width), (float)(-(view.Y - 0.5 / view.Scale) * height));
         var full = new SKRect(0, 0, width, height);
-        DrawPicture(canvas, source, width, height, view);
+        DrawPicture(canvas, source, width, height, view, start);
 
         // Redactions first, so that boxes and labels can sit on top of them.
         foreach (var a in _events.OfType<AnnotationEvent>().Where(a => a.IsRedaction && a.IsActiveAt(t))) DrawRedaction(canvas, source, a, width, height);
@@ -65,7 +106,11 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
             canvas.Restore();
         }
         canvas.Restore();
-        // Captions belong to the finished picture, so the camera does not move them.
+    }
+
+    /// <summary>Captions belong to the finished picture, so the camera does not move them.</summary>
+    private void DrawCaptions(SKCanvas canvas, int width, int height, TimeSpan t)
+    {
         if (_events.OfType<CaptionEvent>().LastOrDefault(c => Visible(c, t)) is { } caption) DrawCaption(canvas, caption.Text, width, height);
     }
 
@@ -74,7 +119,7 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
     /// once. When that means enlarging, it uses bicubic resampling and then sharpens a little more the further in
     /// the camera is, the way Cap and Screen Studio keep zoomed-in text crisp.
     /// </summary>
-    private static void DrawPicture(SKCanvas canvas, SKBitmap source, int width, int height, CameraView view)
+    private static void DrawPicture(SKCanvas canvas, SKBitmap source, int width, int height, CameraView view, SKMatrix start)
     {
         var full = new SKRect(0, 0, width, height);
         // How many output pixels each source pixel becomes: above 1 is enlarging.
@@ -89,7 +134,7 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         var x0 = (view.X - 0.5 / view.Scale) * source.Width; var y0 = (view.Y - 0.5 / view.Scale) * source.Height;
         var visible = new SKRect((float)x0, (float)y0, (float)(x0 + source.Width / view.Scale), (float)(y0 + source.Height / view.Scale));
         canvas.Save();
-        canvas.ResetMatrix();
+        canvas.SetMatrix(start); // the place the picture goes, without the camera (which the visible part already accounts for)
         var sharpen = Sharpening(enlarge);
         using var paint = new SKPaint { FilterQuality = SKFilterQuality.High, BlendMode = SKBlendMode.Src };
         if (sharpen > 0) paint.ImageFilter = SKImageFilter.CreateMatrixConvolution(new SKSizeI(3, 3), Kernel(sharpen), 1, 0, new SKPointI(1, 1), SKMatrixConvolutionTileMode.Clamp, false);

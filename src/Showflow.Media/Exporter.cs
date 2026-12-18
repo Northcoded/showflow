@@ -26,8 +26,9 @@ public static class Exporter
         var s = p.Export;
         var fps = s.Format == ExportFormat.Gif ? Math.Min(12, p.FrameRate) : Math.Min(60, p.FrameRate);
         var height = s.Height > 0 ? s.Height : s.Format == ExportFormat.Gif ? Math.Min(720, p.Height) : p.Height;
-        height = Math.Max(2, height & ~1);
-        var width = Math.Max(2, (int)Math.Round((double)p.Width * height / p.Height) & ~1);
+        // A tall or square video keeps the chosen height for its long side's partner: 9:16 at 1080 is 608 × 1080.
+        var (width, outHeight) = Framing.Size(p, height);
+        height = outHeight;
 
         // Whole frames per clip, so that picture and sound stay together however many cuts there are.
         var sections = Timeline.Kept(p).Select(c => new Section(c, (int)Math.Round(c.OutputLength.TotalSeconds * fps))).Where(x => x.Frames > 0).ToList();
@@ -212,14 +213,18 @@ public static class Exporter
         return result;
     }
 
-    /// <summary>One finished frame as a PNG, at the recording's full size.</summary>
-    public static async Task<byte[]> ScreenshotAsync(RecordingProject p, string source, IReadOnlyList<CursorSample>? cursor, TimeSpan t, bool ignoreZoom = false, CancellationToken ct = default)
+    /// <summary>
+    /// One finished frame as a PNG, at the recording's full size. <paramref name="plain"/> leaves out the
+    /// background and frame, as the step-by-step guide wants.
+    /// </summary>
+    public static async Task<byte[]> ScreenshotAsync(RecordingProject p, string source, IReadOnlyList<CursorSample>? cursor, TimeSpan t, bool ignoreZoom = false, CancellationToken ct = default, bool plain = false)
     {
         var raw = await Frames.GrabAsync(source, t, p.Width, p.Height, p.Duration, ct) ?? throw new MediaException("There is no picture at that time.");
         using var bitmap = new SKBitmap(new SKImageInfo(p.Width, p.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
         System.Runtime.InteropServices.Marshal.Copy(raw, 0, bitmap.GetPixels(), raw.Length);
-        using var surface = SKSurface.Create(bitmap.Info);
-        new Compositor(p, cursor, PointerArt.Load(Path.GetDirectoryName(Path.GetFullPath(source))!)).Draw(surface.Canvas, bitmap, p.Width, p.Height, t, ignoreZoom);
+        var (w, h) = plain ? (p.Width, p.Height) : Framing.Size(p, p.Height);
+        using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        new Compositor(p, cursor, PointerArt.Load(Path.GetDirectoryName(Path.GetFullPath(source))!)).Draw(surface.Canvas, bitmap, w, h, t, ignoreZoom, plain: plain);
         using var image = surface.Snapshot();
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();

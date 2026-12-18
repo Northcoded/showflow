@@ -45,27 +45,38 @@ internal sealed class VideoView : Control
     public unsafe void Compose()
     {
         if (_frame is not { } f) return;
+        // The finished picture's own shape, which a background or a square or tall video changes.
+        var (ow, oh) = _edit.Current.Frame.IsPlain ? (f.Width, f.Height) : Framing.Size(_edit.Current, f.Height);
         // A new bitmap size only when needed; the old one may still be on its way to the screen.
-        if (_bitmap is null || _bitmap.PixelSize != new PixelSize(f.Width, f.Height))
-            _bitmap = new WriteableBitmap(new PixelSize(f.Width, f.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
+        if (_bitmap is null || _bitmap.PixelSize != new PixelSize(ow, oh))
+            _bitmap = new WriteableBitmap(new PixelSize(ow, oh), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
         using (var fb = _bitmap.Lock())
             fixed (byte* raw = f.Pixels)
             {
                 using var source = new SKBitmap();
                 source.InstallPixels(new SKImageInfo(f.Width, f.Height, SKColorType.Bgra8888, SKAlphaType.Opaque), (nint)raw);
-                using var surface = SKSurface.Create(new SKImageInfo(f.Width, f.Height, SKColorType.Bgra8888, SKAlphaType.Opaque), fb.Address, fb.RowBytes);
-                new Compositor(_edit.Current, _cursor, Pointers).Draw(surface.Canvas, source, f.Width, f.Height, f.Time, EditingZoom, Playing ? null : Selected);
+                using var surface = SKSurface.Create(new SKImageInfo(ow, oh, SKColorType.Bgra8888, SKAlphaType.Opaque), fb.Address, fb.RowBytes);
+                new Compositor(_edit.Current, _cursor, Pointers).Draw(surface.Canvas, source, ow, oh, f.Time, EditingZoom, Playing ? null : Selected);
                 surface.Canvas.Flush();
             }
         InvalidateVisual();
     }
 
-    private Rect Picture()
+    /// <summary>Where the finished picture is shown, background and all.</summary>
+    private Rect Output()
     {
         var p = _edit.Current;
         if (p.Width == 0 || Bounds.Width < 1) return default;
-        var s = Math.Min(Bounds.Width / p.Width, Bounds.Height / p.Height);
-        return new Rect(Bounds.Size).CenterRect(new Rect(0, 0, p.Width * s, p.Height * s));
+        var (ow, oh) = Framing.Size(p, 1080);
+        var s = Math.Min(Bounds.Width / ow, Bounds.Height / oh);
+        return new Rect(Bounds.Size).CenterRect(new Rect(0, 0, ow * s, oh * s));
+    }
+    /// <summary>Where the recording itself is shown: drawing and dragging map to this.</summary>
+    private Rect Picture()
+    {
+        var o = Output();
+        var b = Framing.Content(_edit.Current, o.Width, o.Height);
+        return new Rect(o.X + b.X, o.Y + b.Y, b.Width, b.Height);
     }
     private CameraView View => EditingZoom || _frame is null ? CameraView.Full : Camera.At(_edit.Current.Events, _frame.Time, _cursor);
     private Point ToRecording(Point screen)
@@ -96,7 +107,7 @@ internal sealed class VideoView : Control
         var r = Picture();
         if (_bitmap is not null)
             using (c.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality }))
-                c.DrawImage(_bitmap, new Rect(_bitmap.Size), r); // a full-size paused frame shrinks to the view without shimmering text
+                c.DrawImage(_bitmap, new Rect(_bitmap.Size), Output()); // a full-size paused frame shrinks to the view without shimmering text
         if (Playing) return;
         using var clip = c.PushClip(r.Inflate(6));
         var e = SelectedEvent;
