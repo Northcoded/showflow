@@ -50,6 +50,18 @@ public class PointerTests
     }
 
     [Fact]
+    public void ThePointerDipsOnAClick()
+    {
+        double[] clicks = [2.0];
+        Assert.Equal(1, Pointer.Press(clicks, 1.5));
+        Assert.Equal(1 - Pointer.PressDepth, Pointer.Press(clicks, 2.0), 6);
+        Assert.InRange(Pointer.Press(clicks, 2.1), 1 - Pointer.PressDepth, 0.999);
+        Assert.Equal(1, Pointer.Press(clicks, 2.0 + Pointer.PressAfter + 0.01));
+        Assert.Equal(1, Pointer.At(Track, new PointerStyle { PressEffect = false }, 1.5, [1.5])!.Value.Scale);
+        Assert.True(Pointer.At(Track, new PointerStyle(), 1.5, [1.5])!.Value.Scale < 0.85);
+    }
+
+    [Fact]
     public void ARedrawnPointerIsDrawnSharpInsideAZoom()
     {
         var source = new SKBitmap(new SKImageInfo(640, 360, SKColorType.Bgra8888, SKAlphaType.Opaque));

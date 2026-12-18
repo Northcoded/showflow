@@ -53,8 +53,18 @@ public static class PointerArt
     }
 
     /// <summary>Draws a pointer with its hotspot at (0, 0); the canvas is already scaled to 32-unit pointers.</summary>
-    public static void Draw(SKCanvas canvas, int shape, IReadOnlyDictionary<int, PointerPicture>? pictures, bool light, byte alpha)
+    public static void Draw(SKCanvas canvas, int shape, IReadOnlyDictionary<int, PointerPicture>? pictures, PointerLook look, byte alpha)
     {
+        if (look == PointerLook.Dot)
+        {
+            // A soft circle where the pointer is: easy to follow, and it says "here" without a particular pointer.
+            using var soft = new SKPaint { IsAntialias = true, Color = new SKColor(255, 216, 77).WithAlpha((byte)(alpha * 0.45)) };
+            using var ring = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.6f, Color = new SKColor(20, 20, 22).WithAlpha((byte)(alpha * 0.55)) };
+            canvas.DrawCircle(0, 0, 11, soft);
+            canvas.DrawCircle(0, 0, 11, ring);
+            return;
+        }
+        var light = look == PointerLook.Light;
         if (shape >= 100)
         {
             if (pictures?.GetValueOrDefault(shape) is { Bitmap: { } b } pic)

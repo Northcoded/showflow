@@ -24,7 +24,8 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
     public bool IsUntouched(TimeSpan t) => project.Frame.IsPlain && ViewAt(t).IsFull && !_events.Any(e => Visible(e, t)) && PointerAt(t) is null;
 
     /// <summary>The redrawn pointer at a moment, or null when there is none to draw.</summary>
-    public Pointer.State? PointerAt(TimeSpan t) => project.PointerRedrawn && cursor is { Count: > 0 } ? Pointer.At(cursor, project.Pointer, t.TotalSeconds) : null;
+    public Pointer.State? PointerAt(TimeSpan t) => project.PointerRedrawn && cursor is { Count: > 0 } ? Pointer.At(cursor, project.Pointer, t.TotalSeconds, _clicks) : null;
+    private readonly double[] _clicks = project.Events.OfType<ClickEvent>().Select(c => c.Start.TotalSeconds).Order().ToArray();
     private bool Visible(EditorEvent e, TimeSpan t) => e switch
     {
         AnnotationEvent a => a.IsActiveAt(t),
@@ -100,9 +101,9 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         {
             canvas.Save();
             canvas.Translate((float)(pointer.X * width), (float)(pointer.Y * height));
-            var k = (float)(project.PointerPixels / 32 * height / Math.Max(1, project.Height) * project.Pointer.Size);
+            var k = (float)(project.PointerPixels / 32 * height / Math.Max(1, project.Height) * project.Pointer.Size * pointer.Scale);
             canvas.Scale(k);
-            PointerArt.Draw(canvas, pointer.Shape, pointers, project.Pointer.Light, (byte)Math.Round(255 * pointer.Opacity));
+            PointerArt.Draw(canvas, pointer.Shape, pointers, project.Pointer.Look, (byte)Math.Round(255 * pointer.Opacity));
             canvas.Restore();
         }
         canvas.Restore();

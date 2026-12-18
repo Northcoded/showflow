@@ -852,7 +852,10 @@ internal sealed class EditorView : UserControl
                 items.Add(Amount("Size", ps.Size * 100, 50, 300, v => $"{v:0}%", v => Set(x => x with { Size = Math.Round(v / 5) * 5 / 100 }, "size")));
                 items.Add(Pair("Smooth movement", Switch("Smooth movement", ps.Smooth, v => Set(x => x with { Smooth = v }, "smooth"))));
                 items.Add(Pair("Hide when still", Switch("Hide when still", ps.HideWhenStill, v => Set(x => x with { HideWhenStill = v }, "still"))));
-                items.Add(Pair("White pointer", Switch("White pointer", ps.Light, v => Set(x => x with { Light = v }, "light"))));
+                items.Add(Pair("Dip on each click", Switch("Dip on each click", ps.PressEffect, v => Set(x => x with { PressEffect = v }, "press"))));
+                items.Add(Tiles([(PointerLook.Dark, "Dark", (Control)Ui.Icon(Icons.Select, 18)), (PointerLook.Light, "Light", Ui.Icon(Icons.Select, 18, Brushes.White)),
+                    (PointerLook.Dot, "Dot", new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Color.Parse("#73FFD84D")), BorderBrush = AppTheme.Text2, BorderThickness = new Thickness(1) })],
+                    ps.Look, v => { Set(x => x with { Look = v }, "look"); ShowInspector(); }));
             }
         }
         if (p.AudioTracks.Count > 0) items.Add(Caption("Audio"));

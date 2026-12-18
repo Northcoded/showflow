@@ -6,13 +6,16 @@ namespace Showflow.Core;
 /// </summary>
 public static class Pointer
 {
-    public readonly record struct State(double X, double Y, int Shape, double Opacity);
+    public readonly record struct State(double X, double Y, int Shape, double Opacity, double Scale = 1);
+
+    /// <summary>How far the pointer dips on a click, and how long the dip takes before and after it.</summary>
+    public const double PressDepth = 0.2, PressBefore = 0.12, PressAfter = 0.22;
 
     /// <summary>How far back the smoothing looks. Short enough that clicks still land on what was clicked.</summary>
     public const double SmoothSeconds = 0.07;
     public const double StillSeconds = 1.5, FadeSeconds = 0.3;
 
-    public static State? At(IReadOnlyList<CursorSample> track, PointerStyle style, double t)
+    public static State? At(IReadOnlyList<CursorSample> track, PointerStyle style, double t, IReadOnlyList<double>? clicks = null)
     {
         if (track.Count == 0 || !style.Show || t < track[0].T - 0.05) return null;
         var i = Camera.IndexBefore(track, t);
@@ -26,7 +29,21 @@ public static class Pointer
             opacity = Math.Clamp(1 - (still - StillSeconds) / FadeSeconds, 0, 1);
             if (opacity <= 0) return null;
         }
-        return new(x, y, here.Shape, opacity);
+        return new(x, y, here.Shape, opacity, style.PressEffect && clicks is { Count: > 0 } ? Press(clicks, t) : 1);
+    }
+
+    /// <summary>1 normally, dipping smoothly to 1 − PressDepth at each click.</summary>
+    public static double Press(IReadOnlyList<double> clicks, double t)
+    {
+        var dip = 0.0;
+        foreach (var c in clicks)
+        {
+            var d = t - c;
+            if (d < -PressBefore || d > PressAfter) continue;
+            var x = d < 0 ? 1 + d / PressBefore : 1 - d / PressAfter; // 0 at the edges, 1 at the click
+            dip = Math.Max(dip, x * x * (3 - 2 * x));
+        }
+        return 1 - PressDepth * dip;
     }
 
     /// <summary>

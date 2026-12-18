@@ -206,6 +206,9 @@ public sealed record PointerStyle
     /// <summary>Glides instead of copying every small shake of the hand.</summary>
     public bool Smooth { get; init; } = true;
     public bool HideWhenStill { get; init; }
-    /// <summary>Standard pointers drawn white with a dark outline instead of the usual black on white.</summary>
-    public bool Light { get; init; }
+    /// <summary>Dark (black with a white edge), Light (white with a dark edge), or Dot (a soft circle, for tutorials).</summary>
+    public PointerLook Look { get; init; }
+    /// <summary>The pointer dips briefly on each click, so clicks can be seen without a sound.</summary>
+    public bool PressEffect { get; init; } = true;
 }
+public enum PointerLook { Dark, Light, Dot }
