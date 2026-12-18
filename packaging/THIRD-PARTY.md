@@ -12,15 +12,8 @@
 | [Figtree](https://github.com/erikdkennedy/figtree) | OFL 1.1, see `src/Showflow.App/Fonts/OFL.txt` | Typeface |
 | [Inter](https://rsms.me/inter/) | OFL 1.1 | Fallback typeface |
 | [Lucide](https://lucide.dev) | ISC | Icons |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | MIT | Runs the on-device text models |
+| [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) PP-OCRv4 models, ONNX copies from [oar-ocr](https://github.com/GreatV/oar-ocr) | Apache 2.0 | Reading text on screen. Downloaded on request from oar-ocr's GitHub release v0.3.0, checked by SHA-256, and not included |
 
 On Linux, the capture helper uses the system's own PipeWire and GLib.
 
-## ONNX Runtime
-
-Runs the on-device text models. MIT License, Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
-
-## PaddleOCR models (downloaded on first use)
-
-PP-OCRv4 mobile text detection and English recognition models, by the PaddlePaddle authors, Apache License 2.0
-(https://github.com/PaddlePaddle/PaddleOCR). ONNX conversions published by the oar-ocr project, Apache License 2.0
-(https://github.com/GreatV/oar-ocr). Downloaded from that project's GitHub release v0.3.0 and checked against fixed SHA-256 hashes.
