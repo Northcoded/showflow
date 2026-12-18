@@ -311,7 +311,7 @@ public static partial class PrivateText
                 for (var i = 0; i < tracks.Count; i++)
                 {
                     var last = tracks[i][^1];
-                    if (taken.Contains(i) || !SameText(last.Key, x.Key) || last.T < x.T - TimeSpan.FromSeconds(every * 1.5)) continue;
+                    if (taken.Contains(i) || !SameText(last.Key, x.Key) || last.T < x.T - TimeSpan.FromSeconds(every * 5.5)) continue; // missed at a few looks (blur, a selection): still the same one
                     var d = Math.Abs(last.X - x.X) + Math.Abs(last.Y - x.Y);
                     if (d < bestDistance) { bestDistance = d; best = i; }
                 }
