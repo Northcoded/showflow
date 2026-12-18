@@ -58,7 +58,7 @@ internal sealed class TranscriptView : UserControl
     private Control Build(Row r)
     {
         var text = (_edit.Current.Events.FirstOrDefault(e => e.Id == r.Id) as CaptionEvent)?.Text ?? "";
-        var go = new Button { Content = new TextBlock { Text = r.Start.ToString(r.Start.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss"), FontSize = 13, FontFeatures = Ui.Digits }, Classes = { "quiet", "small" }, Foreground = Ui.Dim };
+        var go = new Button { Content = new TextBlock { Text = r.Start.ToString(r.Start.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss"), FontSize = 13, FontFeatures = Ui.Digits }, Classes = { "ghost", "small" }, Foreground = Ui.Dim };
         ToolTip.SetTip(go, "Go to this moment");
         go.Click += (_, _) => Go?.Invoke(r.Start);
         var cut = Ui.IconButton(r.Removed ? Icons.Restore : Icons.Cut, r.Removed ? "Put this sentence back" : "Cut this sentence out of the video",

@@ -18,6 +18,22 @@ public sealed record AppSettings
     /// <summary>The Ollama server the user chose, like http://localhost:11434. Null means the assistant is off.</summary>
     public string? AssistantServer { get; init; }
     public string? AssistantModel { get; init; }
+    /// <summary>Dark, Light or System.</summary>
+    public string Theme { get; init; } = "Dark";
+    /// <summary>Where recordings are kept. Null means the usual place.</summary>
+    public string? RecordingsFolder { get; init; }
+    /// <summary>Days a recording stays in the Trash; 0 means until you empty it.</summary>
+    public int TrashDays { get; init; } = 30;
+    public bool CheckForUpdates { get; init; } = true;
+    /// <summary>System, On or Off.</summary>
+    public string ReduceMotion { get; init; } = "System";
+    public bool HighContrast { get; init; }
+    public int Countdown { get; init; } = 3;
+    /// <summary>"Screen", "Window" or "Region".</summary>
+    public string CaptureKind { get; init; } = "Screen";
+    /// <summary>Recordings list: newest, oldest, name or longest.</summary>
+    public string SortBy { get; init; } = "newest";
+    public bool SkipWaylandTip { get; init; }
 
     private static string Location => Environment.GetEnvironmentVariable("SHOWFLOW_SETTINGS") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Showflow", "settings.json");

@@ -18,10 +18,12 @@ internal static class Trace
 public sealed class MainWindow : Window
 {
     public static MainWindow? Instance { get; private set; }
-    public LocalProjectStore Store { get; } = new(Environment.GetEnvironmentVariable("SHOWFLOW_PROJECTS"));
+    public LocalProjectStore Store { get; private set; } = new(Environment.GetEnvironmentVariable("SHOWFLOW_PROJECTS") ?? AppSettings.Current.RecordingsFolder);
+    /// <summary>On Windows the app draws its own title bar; the system's buttons sit on its right.</summary>
+    public static bool OwnTitleBar => OperatingSystem.IsWindows();
     internal Recorder Recorder { get; }
     private readonly ContentControl _page = new() { Classes = { "page" } };
-    private readonly Panel _toasts = new() { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Margin = new Thickness(0, 9, 0, 0) };
+    private readonly Panel _toasts = new() { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 28) };
     private readonly HomeView _home;
     private EditorView? _editor;
     private RecorderBar? _bar;
@@ -30,7 +32,16 @@ public sealed class MainWindow : Window
     public MainWindow()
     {
         Instance = this;
-        Title = "Showflow"; Width = 1280; Height = 820; MinWidth = 900; MinHeight = 600;
+        Title = "Showflow"; Width = 1280; Height = 820; MinWidth = 960; MinHeight = 600;
+        if (OwnTitleBar)
+        {
+            ExtendClientAreaToDecorationsHint = true;
+            ExtendClientAreaChromeHints = Avalonia.Platform.ExtendClientAreaChromeHints.PreferSystemChrome;
+            ExtendClientAreaTitleBarHeightHint = 40;
+        }
+        AppTheme.Changed += () => AppTheme.Glass(this, _page.Content is HomeView);
+        if (AppSettings.Current.HighContrast) Classes.Add("contrast");
+        KeyBindings.Add(new Avalonia.Input.KeyBinding { Gesture = Avalonia.Input.KeyGesture.Parse("Ctrl+OemComma"), Command = new Command(() => SettingsWindow.Open(this)) });
         Recorder = new Recorder(Store);
         Recorder.Interrupted += (project, why) => Dispatcher.UIThread.Post(async () =>
         {
@@ -44,6 +55,7 @@ public sealed class MainWindow : Window
         {
             foreach (var (p, error) in await Recorder.RecoverAsync(Store))
                 Toast(error is null ? $"Recovered “{p.Title}”, which was cut off last time." : $"“{p.Title}” could not be recovered: {error}");
+            await Store.EmptyOlderThanAsync(AppSettings.Current.TrashDays);
             await _home.RefreshAsync();
         };
         Closing += async (_, e) =>
@@ -63,17 +75,45 @@ public sealed class MainWindow : Window
 
     private void Show(Control page)
     {
+        AppTheme.Glass(this, page is HomeView); // glass for home; the editor stays solid so the video looks true
+        if (OwnTitleBar) ExtendClientAreaTitleBarHeightHint = page is HomeView ? 40 : 52;
         _page.Opacity = 0; _page.Content = page;
         Dispatcher.UIThread.Post(() => _page.Opacity = 1, DispatcherPriority.Loaded);
     }
 
+    /// <summary>
+    /// The window's top strip: the app's name and the settings button. On Windows it is the title bar itself
+    /// (drag on empty space, double-click to maximise), with room left for the system's buttons.
+    /// </summary>
+    internal Control TitleBar()
+    {
+        var mark = new Border { Width = 16, Height = 16, CornerRadius = new CornerRadius(8), BorderBrush = AppTheme.Text, BorderThickness = new Thickness(1.6), VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            Child = new Avalonia.Controls.Shapes.Ellipse { Width = 6, Height = 6, Fill = AppTheme.Record } };
+        var name = new TextBlock { Text = "Showflow", FontSize = 13, FontWeight = Avalonia.Media.FontWeight.SemiBold, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        var settings = Ui.IconButton(Icons.Gear, "Settings  Ctrl+,", () => SettingsWindow.Open(this), 17);
+        settings.Classes.Add("small");
+        var bar = new DockPanel { Height = 40, Background = Avalonia.Media.Brushes.Transparent, Margin = new Thickness(16, 0, OwnTitleBar ? 140 : 10, 0), Children = { settings, mark, name } };
+        DockPanel.SetDock(settings, Dock.Right); DockPanel.SetDock(mark, Dock.Left); DockPanel.SetDock(name, Dock.Left);
+        settings.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        return new Border { BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Child = bar, IsHitTestVisible = true };
+    }
+
+    /// <summary>Recordings moved to another folder: everything is read from there from now on.</summary>
+    internal async Task UseFolderAsync(string folder)
+    {
+        Store = new LocalProjectStore(folder);
+        await _home.RefreshAsync();
+    }
+    internal Task RefreshHomeAsync() => _home.RefreshAsync();
+    internal void Repaint() => AppTheme.Glass(this, _page.Content is HomeView);
+
     /// <summary>A short message that goes away by itself, with one optional thing to do about it.</summary>
     public async void Toast(string text, string? action = null, Action? act = null)
     {
-        var row = Ui.Row(Ui.Text(text, 14, color: Ui.OnAccent)); row.Spacing = 10;
-        var toast = new Border { Classes = { "toast" }, Child = row, Opacity = 0, RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(-14px)"), MaxWidth = 560 };
+        var row = Ui.Row(Ui.Text(text, 14)); row.Spacing = 12;
+        var toast = new Border { Classes = { "toast" }, Child = row, Opacity = 0, RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(14px)"), MaxWidth = 560 };
         if (action is null) toast.Padding = new Thickness(16, 11);
-        else row.Children.Add(Ui.Button(action, () => { act?.Invoke(); _toasts.Children.Remove(toast); }));
+        else row.Children.Add(Ui.Button(action, () => { act?.Invoke(); _toasts.Children.Remove(toast); }).Primary());
         _toasts.Children.Clear(); _toasts.Children.Add(toast);
         await Task.Delay(20);
         toast.Opacity = 1; toast.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(0px)");

@@ -117,6 +117,19 @@ Markdown and HTML guide with a screenshot per marker, and your notes or what you
 
 Client name and duplicating projects: **partial**. Workspaces, presets, branding, intros, watermarks, templates, history: **pending**.
 
+## 11. Design (from the designer's canvas and handoff files)
+
+| Piece | State |
+|---|---|
+| Designer's Tokens.axaml and Controls.axaml used as delivered; dark, light and match system, switching live | Done, checked by screenshots |
+| Home: record panel (Screen/Window, display, microphone and computer sound with switches, frame rate, pointer, quality, Start recording with Ctrl+Shift+R, free space line, low-space warning), recordings grid (2 to 5 columns), search, client chips, sort, card menu, empty state | Done, checked by screenshots |
+| Trash: Move to Trash with Undo, restore, empty for good, empty automatically after 7/30/90 days | Done, unit tested |
+| Settings window: General (theme, recordings folder that moves your recordings, Trash, update check), Recording, Shortcuts (list), Speech, AI helper, Accessibility (high contrast, reduce transparency, reduce motion), Trash, About | Done, checked by screenshots |
+| Glass on home and settings where the system supports it (Windows 11); solid elsewhere and in the editor | Built; needs a look on Windows 11 |
+| Windows: the app draws its own title bar | Built; needs a look on Windows |
+| Region recording, live microphone level, global Ctrl+Shift+R outside the app, camera bubble, taskbar and tray controls, first-run screens, guide as PDF or Word, changing shortcuts | Pending |
+| Editor restyle, recording bar and countdown, Linux share explainer, crash recovery dialog, export dialog tabs | Next |
+
 ## Housekeeping
 
 - Vulnerable `Tmds.DBus.Protocol` 0.21.2 (GHSA-xrw6-gwf8-vvr9): fixed, pinned to 0.21.3. Remove the pin when Avalonia asks for it itself.

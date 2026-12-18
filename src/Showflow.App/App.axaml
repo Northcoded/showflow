@@ -2,146 +2,117 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Showflow.App.App"
              RequestedThemeVariant="Dark">
-  <!-- Neutral greys surround the picture, so that its colours are seen as they are. Orange means "the next step".
-       Red is only ever used for recording. -->
+  <!-- Styles/Tokens.axaml and Styles/Controls.axaml are the designer's files, used as delivered (only the font's
+       address changed). Theme.cs reads the colours from Tokens.axaml so code-built controls follow the theme too.
+       Below them: Showflow's own pieces that the design draws but the handoff files don't cover. -->
   <Application.Resources>
-    <FontFamily x:Key="AppFont">avares://Showflow.App/Fonts#Figtree</FontFamily>
-    <Color x:Key="RoomColor">#2A2A2C</Color>
-    <SolidColorBrush x:Key="Room">#2A2A2C</SolidColorBrush>
-    <SolidColorBrush x:Key="Stage">#1B1B1D</SolidColorBrush>
-    <SolidColorBrush x:Key="Raised">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="RaisedHover">#434347</SolidColorBrush>
-    <SolidColorBrush x:Key="Edge">#48484C</SolidColorBrush>
-    <SolidColorBrush x:Key="Ink">#F3F2EF</SolidColorBrush>
-    <SolidColorBrush x:Key="InkDim">#B0AFAB</SolidColorBrush>
-    <SolidColorBrush x:Key="Accent">#FF8A1F</SolidColorBrush>
-    <SolidColorBrush x:Key="AccentHover">#FFA04A</SolidColorBrush>
-    <SolidColorBrush x:Key="OnAccent">#231303</SolidColorBrush>
-
-    <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
-    <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
-    <x:Double x:Key="ControlContentThemeFontSize">14</x:Double>
-    <SolidColorBrush x:Key="ButtonBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonBackgroundPointerOver">#434347</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonBackgroundPressed">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonBackgroundDisabled">#303032</SolidColorBrush>
-    <SolidColorBrush x:Key="ButtonForegroundDisabled">#77777B</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBackgroundPointerOver">#434347</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBackgroundPressed">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBorderBrush">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxBorderBrushPressed">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxDropDownBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush">#4E4E53</SolidColorBrush>
-    <SolidColorBrush x:Key="MenuFlyoutPresenterBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="MenuFlyoutPresenterBorderBrush">#4E4E53</SolidColorBrush>
-    <SolidColorBrush x:Key="FlyoutPresenterBackground">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="FlyoutBorderThemeBrush">#4E4E53</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBackground">#222224</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBackgroundPointerOver">#222224</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBackgroundFocused">#1E1E20</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBorderBrush">#48484C</SolidColorBrush>
-    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver">#5C5C61</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBackground">#363639</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBackgroundPointerOver">#434347</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBackgroundPressed">#303033</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderHeaderBorderBrush">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderContentBackground">#222224</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderContentBorderBrush">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ExpanderDropDownBackground">#00000000</SolidColorBrush>
-    <SolidColorBrush x:Key="ToolTipBackground">#48484C</SolidColorBrush>
-    <SolidColorBrush x:Key="ToolTipBorderBrush">#48484C</SolidColorBrush>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://Showflow.App/Styles/Tokens.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <FontFamily x:Key="AppFont">avares://Showflow.App/Fonts#Figtree</FontFamily>
+      <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+      <x:Double x:Key="ControlContentThemeFontSize">14</x:Double>
+    </ResourceDictionary>
   </Application.Resources>
   <Application.Styles>
-    <FluentTheme>
-      <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark" Accent="#FF8A1F" RegionColor="#2A2A2C" />
-      </FluentTheme.Palettes>
-    </FluentTheme>
+    <FluentTheme />
+    <StyleInclude Source="avares://Showflow.App/Styles/Controls.axaml" />
 
     <Style Selector="Window">
-      <Setter Property="Background" Value="{StaticResource Room}" />
-      <Setter Property="Foreground" Value="{StaticResource Ink}" />
-      <Setter Property="FontFamily" Value="{StaticResource AppFont}" />
+      <Setter Property="Background" Value="{DynamicResource Brush.Bg.Window}" />
+      <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+      <Setter Property="FontFamily" Value="{DynamicResource Font.App}" />
       <Setter Property="FontSize" Value="14" />
     </Style>
-    <Style Selector="PopupRoot, OverlayPopupHost, ToolTip"><Setter Property="FontFamily" Value="{StaticResource AppFont}" /></Style>
-    <Style Selector="ToolTip"><Setter Property="FontSize" Value="13" /><Setter Property="Padding" Value="9,6" /></Style>
+    <Style Selector="PopupRoot, OverlayPopupHost"><Setter Property="FontFamily" Value="{DynamicResource Font.App}" /></Style>
 
-    <Style Selector="Button">
-      <Setter Property="Padding" Value="13,8" />
-      <Setter Property="Foreground" Value="{StaticResource Ink}" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
+    <!-- A button with no class is a secondary button: an outline on Surface2. The outline is set on the button
+         itself, because the template's own binding outranks styles aimed inside it. -->
+    <Style Selector="Button"><Setter Property="BorderThickness" Value="1" /></Style>
     <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Transitions"><Transitions><BrushTransition Property="Background" Duration="0:0:0.12" /></Transitions></Setter>
+      <Setter Property="Transitions"><Transitions><BrushTransition Property="Background" Duration="{DynamicResource Motion.Fast}" /></Transitions></Setter>
     </Style>
-    <Style Selector="Button:pressed"><Setter Property="RenderTransform" Value="scale(0.98)" /></Style>
+    <Style Selector="Button.primary, Button.ghost, Button.record, Button.destructive, Button.tool, Button.tab, Button.row, Button.play"><Setter Property="BorderThickness" Value="0" /></Style>
+    <Style Selector="Button.small"><Setter Property="Height" Value="30" /><Setter Property="Padding" Value="10,0" /><Setter Property="FontSize" Value="13" /><Setter Property="CornerRadius" Value="8" /></Style>
+    <Style Selector="Button.icon.small"><Setter Property="Width" Value="30" /><Setter Property="Padding" Value="0" /></Style>
+    <Style Selector="Button.ghost"><Setter Property="Foreground" Value="{DynamicResource Brush.Text2}" /></Style>
+    <Style Selector="Button.danger"><Setter Property="Foreground" Value="{DynamicResource Brush.Danger.Text}" /></Style>
+    <Style Selector="Button.record, Button.destructive"><Setter Property="Foreground" Value="White" /></Style>
+    <Style Selector="Button.record"><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Padding" Value="18,0" /></Style>
+    <Style Selector="Button.record /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="BoxShadow" Value="0 10 28 0 #47E5342A" /></Style>
+    <Style Selector="Button.primary"><Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" /></Style>
 
-    <!-- The one next step on a screen. -->
-    <Style Selector="Button.primary"><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Foreground" Value="{StaticResource OnAccent}" /></Style>
-    <Style Selector="Button.primary /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource Accent}" /><Setter Property="Foreground" Value="{StaticResource OnAccent}" />
-    </Style>
-    <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource AccentHover}" /><Setter Property="Foreground" Value="{StaticResource OnAccent}" />
-    </Style>
-    <Style Selector="Button.primary:disabled"><Setter Property="Opacity" Value="0.45" /></Style>
-
-    <!-- Everything that should not compete for attention. -->
-    <Style Selector="Button.quiet:not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
-    <Style Selector="Button.quiet:disabled"><Setter Property="Opacity" Value="0.35" /></Style>
-    <Style Selector="Button.icon"><Setter Property="Padding" Value="8" /></Style>
-    <Style Selector="Button.small"><Setter Property="Padding" Value="5" /></Style>
-
-    <Style Selector="Button.tool"><Setter Property="Padding" Value="0,7" /><Setter Property="Width" Value="68" /><Setter Property="HorizontalContentAlignment" Value="Center" /></Style>
+    <!-- The editor's tool rail: icon above a small label. -->
+    <Style Selector="Button.tool"><Setter Property="Height" Value="NaN" /><Setter Property="Padding" Value="0,7" /><Setter Property="Width" Value="52" /><Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="Medium" /><Setter Property="Foreground" Value="{DynamicResource Brush.Text2}" /></Style>
+    <Style Selector="Button.tool:not(:pointerover):not(.on) /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="Button.tool:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Hover}" /></Style>
     <Style Selector="Button.tool.on /template/ ContentPresenter#PART_ContentPresenter, Button.tool.on:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource Accent}" /><Setter Property="Foreground" Value="{StaticResource OnAccent}" />
+      <Setter Property="Background" Value="{DynamicResource Brush.Surface3}" /><Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
     </Style>
-    <Style Selector="Button.tool.on"><Setter Property="Foreground" Value="{StaticResource OnAccent}" /></Style>
+    <Style Selector="Button.tool.on"><Setter Property="Foreground" Value="{DynamicResource Brush.Text}" /></Style>
 
-    <Style Selector="Button.play"><Setter Property="Width" Value="46" /><Setter Property="Height" Value="46" /><Setter Property="CornerRadius" Value="23" /><Setter Property="Padding" Value="0" /><Setter Property="HorizontalContentAlignment" Value="Center" /></Style>
-    <Style Selector="Button.play /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource Ink}" /></Style>
-    <Style Selector="Button.play:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="White" /></Style>
+    <Style Selector="Button.play"><Setter Property="Width" Value="40" /><Setter Property="Height" Value="40" /><Setter Property="CornerRadius" Value="20" /><Setter Property="Padding" Value="0" /><Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" /></Style>
+    <Style Selector="Button.play /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Primary}" /><Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" /></Style>
+    <Style Selector="Button.play:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Primary.Hover}" /><Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" /></Style>
 
-    <Style Selector="Button.record">
-      <Setter Property="Width" Value="104" /><Setter Property="Height" Value="104" /><Setter Property="CornerRadius" Value="52" /><Setter Property="Padding" Value="0" />
-      <Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="Transitions"><Transitions><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" /></Transitions></Setter>
-      <Setter Property="RenderTransform" Value="scale(1)" />
-    </Style>
-    <Style Selector="Button.record:pointerover"><Setter Property="RenderTransform" Value="scale(1.05)" /></Style>
-    <Style Selector="Button.record:pressed"><Setter Property="RenderTransform" Value="scale(0.97)" /></Style>
-    <Style Selector="Button.record /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource Accent}" /></Style>
-    <Style Selector="Button.record:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{StaticResource AccentHover}" /></Style>
-    <Style Selector="Button.record:disabled"><Setter Property="Opacity" Value="0.4" /></Style>
+    <!-- Recording cards and other clickable surfaces (Border.card in Controls.axaml is the same look, for lists). -->
+    <Style Selector="Button.card"><Setter Property="Height" Value="NaN" /><Setter Property="Padding" Value="0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="VerticalContentAlignment" Value="Stretch" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.10}" /><Setter Property="FontWeight" Value="Normal" /></Style>
+    <Style Selector="Button.card /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Surface1}" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" /></Style>
+    <Style Selector="Button.card:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Surface1}" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Hover}" /></Style>
+    <Style Selector="Button.card.on /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="BorderBrush" Value="{DynamicResource Brush.Selection}" /><Setter Property="BorderThickness" Value="1.5" /></Style>
+    <Style Selector="Button.card:pressed"><Setter Property="RenderTransform" Value="none" /></Style>
 
-    <Style Selector="Button.card"><Setter Property="Padding" Value="0" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="VerticalContentAlignment" Value="Stretch" /><Setter Property="CornerRadius" Value="10" /></Style>
-    <Style Selector="Button.card:not(:pointerover) /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
-    <Style Selector="Button.tab"><Setter Property="Padding" Value="11,7" /><Setter Property="FontWeight" Value="Medium" /></Style>
+    <!-- Tabs and segmented choices: a sunken track with the chosen one raised. -->
+    <Style Selector="Border.track"><Setter Property="Background" Value="{DynamicResource Brush.Bg.Sunken}" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.10}" /><Setter Property="Padding" Value="3" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" /><Setter Property="BorderThickness" Value="1" /></Style>
+    <Style Selector="Button.tab"><Setter Property="Height" Value="NaN" /><Setter Property="MinHeight" Value="34" /><Setter Property="Padding" Value="12,0" /><Setter Property="CornerRadius" Value="8" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
     <Style Selector="Button.tab:not(.on):not(:pointerover) /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
-    <Style Selector="Button.tab:not(.on)"><Setter Property="Foreground" Value="{StaticResource InkDim}" /></Style>
+    <Style Selector="Button.tab:not(.on):pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Hover}" /></Style>
+    <Style Selector="Button.tab:not(.on)"><Setter Property="Foreground" Value="{DynamicResource Brush.Text2}" /></Style>
+    <Style Selector="Button.tab.on /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Surface3}" /></Style>
 
-    <Style Selector="TextBox.title"><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="FontSize" Value="16" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="MinWidth" Value="60" /><Setter Property="Padding" Value="8,6" /><Setter Property="MaxWidth" Value="420" /></Style>
+    <!-- Filter chips over the recordings. -->
+    <Style Selector="Button.chip"><Setter Property="Height" Value="30" /><Setter Property="Padding" Value="12,0" /><Setter Property="CornerRadius" Value="15" /><Setter Property="FontSize" Value="13" /></Style>
+    <Style Selector="Button.chip:not(.on) /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="Button.chip:not(.on):pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Hover}" /></Style>
+    <Style Selector="Button.chip.on"><Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" /></Style>
+    <Style Selector="Button.chip.on /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Primary}" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Primary}" /><Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" /></Style>
+
+    <!-- Rows that open a choice: device rows 58, option rows 42. -->
+    <Style Selector="Button.row"><Setter Property="Height" Value="42" /><Setter Property="HorizontalAlignment" Value="Stretch" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Padding" Value="12,0" /><Setter Property="CornerRadius" Value="8" /><Setter Property="FontWeight" Value="Normal" /></Style>
+    <Style Selector="Button.row.tall"><Setter Property="Height" Value="{DynamicResource Height.Row}" /></Style>
+    <Style Selector="Button.row:not(:pointerover):not(.on) /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
+    <Style Selector="Button.row:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Hover}" /></Style>
+    <Style Selector="Button.row.on /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="{DynamicResource Brush.Surface3}" /></Style>
+    <Style Selector="Button.row:pressed"><Setter Property="RenderTransform" Value="none" /></Style>
+
+    <Style Selector="TextBox.title"><Setter Property="FontSize" Value="14" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="MinWidth" Value="60" /><Setter Property="Padding" Value="8,4" /><Setter Property="MinHeight" Value="30" /><Setter Property="MaxWidth" Value="420" /></Style>
     <Style Selector="TextBox.title:not(:focus) /template/ Border#PART_BorderElement, TextBox.plain:not(:focus) /template/ Border#PART_BorderElement">
       <Setter Property="Background" Value="Transparent" /><Setter Property="BorderBrush" Value="Transparent" />
     </Style>
-    <Style Selector="TextBox.title:pointerover:not(:focus) /template/ Border#PART_BorderElement, TextBox.plain:pointerover:not(:focus) /template/ Border#PART_BorderElement"><Setter Property="Background" Value="{StaticResource Raised}" /></Style>
+    <Style Selector="TextBox.title:pointerover:not(:focus) /template/ Border#PART_BorderElement, TextBox.plain:pointerover:not(:focus) /template/ Border#PART_BorderElement"><Setter Property="Background" Value="{DynamicResource Brush.Hover}" /></Style>
+    <Style Selector="ComboBox"><Setter Property="MinHeight" Value="36" /><Setter Property="CornerRadius" Value="8" /></Style>
 
-    <Style Selector="Border.panel"><Setter Property="Background" Value="#313134" /><Setter Property="CornerRadius" Value="12" /><Setter Property="Padding" Value="16" /></Style>
-    <Style Selector="Border.toast"><Setter Property="Background" Value="#F3F2EF" /><Setter Property="CornerRadius" Value="10" /><Setter Property="Padding" Value="16,9,9,9" /><Setter Property="BoxShadow" Value="0 8 28 0 #70000000" />
-      <Setter Property="Transitions"><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.18" /><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" /></Transitions></Setter>
+    <Style Selector="Border.panel"><Setter Property="Background" Value="{DynamicResource Brush.Surface1}" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.12}" /><Setter Property="Padding" Value="16" /></Style>
+    <Style Selector="Border.group"><Setter Property="Background" Value="{DynamicResource Brush.Surface1}" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.10}" /><Setter Property="Padding" Value="4" /></Style>
+    <Style Selector="Border.notice"><Setter Property="Background" Value="{DynamicResource Brush.Warning.Tint}" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Warning}" /><Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.10}" /><Setter Property="Padding" Value="14,10" /></Style>
+    <Style Selector="Border.notice TextBlock"><Setter Property="Foreground" Value="{DynamicResource Brush.Warning.Text}" /></Style>
+    <Style Selector="Border.badge"><Setter Property="Background" Value="#CC000000" /><Setter Property="CornerRadius" Value="5" /><Setter Property="Padding" Value="5,2" /></Style>
+    <Style Selector="Border.kbd TextBlock"><Setter Property="FontSize" Value="12" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+    <Style Selector="Border.toast"><Setter Property="Padding" Value="16,8,8,8" />
+      <Setter Property="Transitions"><Transitions><DoubleTransition Property="Opacity" Duration="{DynamicResource Motion.Normal}" /><TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" /></Transitions></Setter>
     </Style>
-    <Style Selector="Border.toast Button"><Setter Property="Foreground" Value="#231303" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Padding" Value="10,6" /></Style>
-    <Style Selector="Border.toast Button /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="Transparent" /></Style>
-    <Style Selector="Border.toast Button:pointerover /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="Background" Value="#22000000" /><Setter Property="Foreground" Value="#231303" /></Style>
-    <Style Selector="ContentControl.page"><Setter Property="Transitions"><Transitions><DoubleTransition Property="Opacity" Duration="0:0:0.18" /></Transitions></Setter></Style>
-    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#48484C" />
-    </Style>
+    <Style Selector="Border.toast Button"><Setter Property="Height" Value="32" /><Setter Property="Padding" Value="12,0" /></Style>
+    <Style Selector="ContentControl.page"><Setter Property="Transitions"><Transitions><DoubleTransition Property="Opacity" Duration="{DynamicResource Motion.Normal}" /></Transitions></Setter></Style>
     <Style Selector="CheckBox"><Setter Property="CornerRadius" Value="5" /></Style>
     <Style Selector="MenuItem"><Setter Property="Padding" Value="12,8" /><Setter Property="FontSize" Value="14" /></Style>
-    <Style Selector="FlyoutPresenter"><Setter Property="Padding" Value="18" /><Setter Property="MaxWidth" Value="460" /></Style>
+    <Style Selector="MenuItem.danger"><Setter Property="Foreground" Value="{DynamicResource Brush.Danger.Text}" /></Style>
+    <Style Selector="MenuFlyoutPresenter"><Setter Property="CornerRadius" Value="{DynamicResource Radius.12}" /><Setter Property="Padding" Value="4" /></Style>
+    <Style Selector="FlyoutPresenter"><Setter Property="Padding" Value="18" /><Setter Property="MaxWidth" Value="460" /><Setter Property="CornerRadius" Value="{DynamicResource Radius.12}" /></Style>
+
+    <!-- High contrast (Settings › Accessibility): 3 px yellow focus ring, 2 px borders on every control. -->
+    <Style Selector="Window.contrast Button /template/ ContentPresenter#PART_ContentPresenter"><Setter Property="BorderThickness" Value="2" /><Setter Property="BorderBrush" Value="{DynamicResource Brush.Text}" /></Style>
+    <Style Selector="Window.contrast :is(Control)"><Setter Property="FocusAdorner"><FocusAdornerTemplate><Border BorderThickness="3" BorderBrush="#FFE600" CornerRadius="12" Margin="-4" /></FocusAdornerTemplate></Setter></Style>
   </Application.Styles>
 </Application>

@@ -11,6 +11,9 @@ public partial class App : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        AppTheme.Install(this);
+        AppTheme.Apply(AppTheme.Parse(Storage.AppSettings.Current.Theme));
+        Motion.Apply();
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.MainWindow = new MainWindow();

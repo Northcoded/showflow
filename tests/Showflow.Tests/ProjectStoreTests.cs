@@ -7,6 +7,39 @@ namespace Showflow.Tests;
 public class ProjectStoreTests
 {
     [Fact]
+    public async Task TrashKeepsRecordingsUntilEmptied()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"showflow-test-{Guid.NewGuid():N}");
+        try
+        {
+            var store = new LocalProjectStore(root);
+            var a = new RecordingProject { Title = "Keep" }; var b = new RecordingProject { Title = "Bin" };
+            await store.SaveAsync(a); await store.SaveAsync(b);
+            await File.WriteAllBytesAsync(Path.Combine(store.FolderOf(b.Id), "screen.mkv"), new byte[1000]);
+            store.MoveToTrash(b.Id);
+            Assert.Equal(["Keep"], (await store.ListAsync()).Select(p => p.Title));
+            var trash = await store.ListTrashAsync();
+            Assert.Equal("Bin", Assert.Single(trash).Project.Title);
+            Assert.True(trash[0].Bytes >= 1000);
+            Assert.True(DateTimeOffset.UtcNow - trash[0].DeletedAt < TimeSpan.FromMinutes(1));
+            await store.EmptyOlderThanAsync(30);
+            Assert.Single(await store.ListTrashAsync()); // too new to go
+            store.Restore(b.Id);
+            Assert.Equal(2, (await store.ListAsync()).Count);
+            Assert.Empty(await store.ListTrashAsync());
+            Assert.False(File.Exists(Path.Combine(store.FolderOf(b.Id), "deleted.txt")));
+            store.MoveToTrash(a.Id); store.MoveToTrash(b.Id);
+            File.WriteAllText(Path.Combine(store.TrashDirectory, a.Id.ToString("N"), "deleted.txt"), DateTimeOffset.UtcNow.AddDays(-31).ToString("O"));
+            await store.EmptyOlderThanAsync(30);
+            Assert.Equal("Bin", Assert.Single(await store.ListTrashAsync()).Project.Title);
+            store.EmptyTrash();
+            Assert.Empty(await store.ListTrashAsync());
+            Assert.NotNull(store.FreeSpace());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task ProjectRoundTripPreservesTimelineEvents()
     {
         var root = Path.Combine(Path.GetTempPath(), $"showflow-test-{Guid.NewGuid():N}");

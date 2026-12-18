@@ -176,7 +176,7 @@ internal sealed class EditorView : UserControl
 
     private Button RailButton(string tool, string label, string icon, string tip)
     {
-        var b = new Button { Classes = { "tool", "quiet" }, Content = new StackPanel { Spacing = 4, Children =
+        var b = new Button { Classes = { "tool", "ghost" }, Content = new StackPanel { Spacing = 4, Children =
         {
             new Panel { HorizontalAlignment = HorizontalAlignment.Center, Children = { Ui.Icon(icon, 21) } }, new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center }
         } } };

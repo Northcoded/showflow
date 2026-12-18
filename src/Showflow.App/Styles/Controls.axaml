@@ -1,0 +1,263 @@
+<!--
+  Showflow component states for Avalonia 11 (on top of FluentTheme).
+  Usage: <Button Classes="primary" Content="Export"/>
+  Classes: primary, secondary, ghost, record, danger, destructive, lg, icon
+  States covered: default, :pointerover, :pressed, :disabled, :focus-visible
+-->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- ===== Everything: font, focus ring ===== -->
+  <Style Selector="TemplatedControl">
+    <Setter Property="FontFamily" Value="{DynamicResource Font.App}" />
+  </Style>
+
+  <Style Selector=":is(Control)">
+    <Setter Property="FocusAdorner">
+      <FocusAdornerTemplate>
+        <!-- 2 px ring, 2 px gap. High contrast: 3 px, #FFE600 -->
+        <Border BorderThickness="2" BorderBrush="{DynamicResource Brush.Focus}"
+                CornerRadius="12" Margin="-4" />
+      </FocusAdornerTemplate>
+    </Setter>
+  </Style>
+
+  <!-- ===== Buttons: shared ===== -->
+  <Style Selector="Button">
+    <Setter Property="Height" Value="{DynamicResource Height.Button}" />
+    <Setter Property="Padding" Value="18,0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.10}" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="{DynamicResource Motion.Fast}" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="Button:pressed">
+    <Setter Property="RenderTransform" Value="translateY(1px)" />
+  </Style>
+  <Style Selector="Button:disabled">
+    <Setter Property="Opacity" Value="0.38" />
+  </Style>
+  <Style Selector="Button.lg">
+    <Setter Property="Height" Value="{DynamicResource Height.Button.Lg}" />
+    <Setter Property="Padding" Value="22,0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.12}" />
+    <Setter Property="FontSize" Value="15" />
+  </Style>
+  <Style Selector="Button.icon">
+    <Setter Property="Width" Value="36" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.8}" />
+  </Style>
+
+  <!-- ===== Primary: light button, one per view ===== -->
+  <Style Selector="Button.primary">
+    <Setter Property="FontWeight" Value="Bold" />
+  </Style>
+  <Style Selector="Button.primary /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Primary}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" />
+  </Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Primary.Hover}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" />
+  </Style>
+  <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Primary.Pressed}" />
+  </Style>
+  <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Primary}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.OnPrimary}" />
+  </Style>
+
+  <!-- ===== Secondary ===== -->
+  <Style Selector="Button.secondary /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface2}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Strong}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Button.secondary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface3}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Hover}" />
+  </Style>
+  <Style Selector="Button.secondary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface1}" />
+  </Style>
+
+  <!-- ===== Ghost ===== -->
+  <Style Selector="Button.ghost /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text2}" />
+  </Style>
+  <Style Selector="Button.ghost:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Hover}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+  </Style>
+  <Style Selector="Button.ghost:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface2}" />
+  </Style>
+
+  <!-- ===== Record: red means recording, nothing else ===== -->
+  <Style Selector="Button.record">
+    <Setter Property="Height" Value="{DynamicResource Height.Record}" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.12}" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSize.Hero}" />
+    <Setter Property="FontWeight" Value="Bold" />
+  </Style>
+  <Style Selector="Button.record /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Record}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button.record:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Record.Hover}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+  <Style Selector="Button.record:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Record.Pressed}" />
+  </Style>
+  <!-- Stop in the floating bar: same colours, smaller -->
+  <Style Selector="Button.record.stop">
+    <Setter Property="Height" Value="48" />
+    <Setter Property="FontSize" Value="17" />
+  </Style>
+
+  <!-- ===== Danger (soft): Move to Trash, Discard ===== -->
+  <Style Selector="Button.danger /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Danger.Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Strong}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Danger.Tint}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Danger.Text}" />
+  </Style>
+
+  <!-- ===== Destructive (only "Delete for good", always after a confirm) ===== -->
+  <Style Selector="Button.destructive /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Brush.Destructive}" />
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+
+  <!-- ===== Text fields ===== -->
+  <Style Selector="TextBox">
+    <Setter Property="MinHeight" Value="{DynamicResource Height.Control}" />
+    <Setter Property="Padding" Value="11,8" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.8}" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSize.Body}" />
+    <Setter Property="Background" Value="{DynamicResource Brush.Bg.Sunken}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Brush.Bg.Sunken}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Hover}" />
+  </Style>
+  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Brush.Bg.Sunken}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Primary}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+  </Style>
+  <Style Selector="TextBox.error /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Danger.Text}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+  </Style>
+  <Style Selector="TextBox:disabled /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface1}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+  </Style>
+  <Style Selector="TextBox:disabled">
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Disabled}" />
+  </Style>
+
+  <!-- ===== Toggle switch ===== -->
+  <Style Selector="ToggleSwitch:checked /template/ Border#SwitchKnobBounds">
+    <Setter Property="Background" Value="{DynamicResource Brush.Toggle.On}" />
+  </Style>
+  <Style Selector="ToggleSwitch:checked:pointerover /template/ Border#SwitchKnobBounds">
+    <Setter Property="Background" Value="{DynamicResource Brush.Toggle.On}" />
+  </Style>
+  <Style Selector="ToggleSwitch /template/ Border#OuterBorder">
+    <Setter Property="Background" Value="{DynamicResource Brush.Toggle.Off}" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+
+  <!-- ===== Cards (recording grid) ===== -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource Brush.Surface1}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.10}" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Border.card:pointerover">
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Hover}" />
+  </Style>
+  <Style Selector="ListBoxItem:selected Border.card">
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Selection}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+  </Style>
+
+  <!-- ===== Floating layers: glass ===== -->
+  <Style Selector="Border.dialog">
+    <Setter Property="Background" Value="{DynamicResource Brush.Glass.Panel}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Glass}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.16}" />
+    <Setter Property="Padding" Value="24" />
+    <Setter Property="BoxShadow" Value="0 30 80 0 #99000000" />
+  </Style>
+  <Style Selector="Border.menu, Border.toast, Border.bar">
+    <Setter Property="Background" Value="{DynamicResource Brush.Glass.Menu}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Glass}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{DynamicResource Radius.12}" />
+    <Setter Property="BoxShadow" Value="0 16 40 0 #80000000" />
+  </Style>
+  <Style Selector="Border.bar">
+    <Setter Property="Height" Value="{DynamicResource Height.Bar}" />
+    <Setter Property="CornerRadius" Value="14" />
+  </Style>
+
+  <!-- ===== Tooltips: dark glass, shortcut chip inside ===== -->
+  <Style Selector="ToolTip">
+    <Setter Property="Background" Value="{DynamicResource Brush.Glass.Menu}" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border.Glass}" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="10,6" />
+    <Setter Property="FontSize" Value="{DynamicResource FontSize.Small}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Border.kbd">
+    <Setter Property="Background" Value="#24FFFFFF" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="5,1" />
+    <Setter Property="Margin" Value="8,0,0,0" />
+  </Style>
+
+  <!-- ===== Section labels ===== -->
+  <Style Selector="TextBlock.section">
+    <Setter Property="FontSize" Value="{DynamicResource FontSize.Caption}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource Brush.Text3}" />
+    <Setter Property="LetterSpacing" Value="0.8" />
+  </Style>
+  <Style Selector="TextBlock.timer">
+    <Setter Property="FontSize" Value="{DynamicResource FontSize.Timer}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <!-- Tabular numbers: Avalonia 11.1+ FontFeatures "tnum" -->
+  </Style>
+
+</Styles>

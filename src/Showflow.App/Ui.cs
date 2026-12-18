@@ -10,7 +10,14 @@ namespace Showflow.App;
 internal static class Ui
 {
     private static IBrush B(string c) => new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.Parse(c));
-    public static readonly IBrush Ink = B("#F3F2EF"), Dim = B("#B0AFAB"), Stage = B("#1B1B1D"), Raised = B("#363639"), Accent = B("#FF8A1F"), OnAccent = B("#231303"), Red = B("#F2453D");
+    public static IBrush Ink => AppTheme.Text;
+    public static IBrush Dim => AppTheme.Text2;
+    public static IBrush Faint => AppTheme.Text3;
+    public static IBrush Stage => AppTheme.Sunken;
+    public static IBrush Raised => AppTheme.Surface3;
+    public static IBrush Accent => AppTheme.Selection;
+    public static IBrush OnAccent => AppTheme.OnPrimary;
+    public static IBrush Red => AppTheme.Record;
 
     /// <summary>Digits of equal width, so that a running clock does not wobble.</summary>
     public static FontFeatureCollection Digits => [FontFeature.Parse("tnum")];
@@ -36,12 +43,12 @@ internal static class Ui
     public static Button IconButton(string icon, string tip, Action click, double size = 18) => IconButton(icon, tip, () => { click(); return Task.CompletedTask; }, size);
     public static Button IconButton(string icon, string tip, Func<Task> click, double size = 18)
     {
-        var b = Button("", click, tip); b.Content = Icon(icon, size); b.Classes.Add("quiet"); b.Classes.Add("icon");
+        var b = Button("", click, tip); b.Content = Icon(icon, size); b.Classes.Add("ghost"); b.Classes.Add("icon");
         Avalonia.Automation.AutomationProperties.SetName(b, tip);
         return b;
     }
     public static Button With(this Button b, string icon) { b.Content = IconText(icon, (string)b.Content!); return b; }
-    public static T Quiet<T>(this T b) where T : Control { b.Classes.Add("quiet"); return b; }
+    public static T Quiet<T>(this T b) where T : Control { b.Classes.Add("ghost"); return b; }
 
     public static MenuItem Item(string icon, string text, Func<Task> click, string? keys = null)
     {
@@ -138,14 +145,29 @@ internal static class Dialogs
         ((Border)w.Content!).Child = Spaced(Ui.Text(title, 18, true), Ui.Text(text, color: Ui.Dim), Right(ok));
         await w.ShowDialog(owner);
     }
-    public static async Task<bool> Confirm(Visual at, string title, string text, string action)
+    /// <summary>Asks before something happens. <paramref name="forGood"/> marks what can't be undone, with the red button.</summary>
+    public static async Task<bool> Confirm(Visual at, string title, string text, string action, bool forGood = false)
     {
         if (Owner(at) is not { } owner) return false;
         var w = Make(title, Ui.Text(""));
         var yes = new Button { Content = action }; var no = new Button { Content = "Cancel", IsDefault = true, IsCancel = true };
         yes.Click += (_, _) => w.Close(true); no.Click += (_, _) => w.Close(false);
-        ((Border)w.Content!).Child = Spaced(Ui.Text(title, 18, true), Ui.Text(text, color: Ui.Dim), Right(no, yes.Primary()));
+        if (forGood) yes.Classes.Add("destructive"); else yes.Primary();
+        ((Border)w.Content!).Child = Spaced(Ui.Text(title, 18, true), Ui.Text(text, color: Ui.Dim), Right(no, yes));
         return await w.ShowDialog<bool>(owner);
+    }
+    /// <summary>Asks for one line of text. Null when cancelled or left empty.</summary>
+    public static async Task<string?> Ask(Visual at, string title, string label, string value, string action)
+    {
+        if (Owner(at) is not { } owner) return null;
+        var w = Make(title, Ui.Text(""));
+        var box = new TextBox { Text = value, MinWidth = 340 };
+        var yes = new Button { Content = action, IsDefault = true }.Primary(); var no = new Button { Content = "Cancel", IsCancel = true };
+        yes.Click += (_, _) => w.Close(box.Text); no.Click += (_, _) => w.Close(null);
+        ((Border)w.Content!).Child = Spaced(Ui.Text(title, 18, true), Ui.Labeled(label, box), Right(no, yes));
+        w.Opened += (_, _) => { box.Focus(); box.SelectAll(); };
+        var answer = await w.ShowDialog<string?>(owner);
+        return string.IsNullOrWhiteSpace(answer) ? null : answer.Trim();
     }
     /// <summary>Shows progress with a Cancel button while work runs.</summary>
     public static async Task Progress(Visual at, string title, Func<IProgress<double>, CancellationToken, Task> work)

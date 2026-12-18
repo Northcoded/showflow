@@ -1,0 +1,175 @@
+<!--
+  Showflow design tokens for Avalonia 11.
+  Merge into App.axaml (see README). Colours switch with RequestedThemeVariant.
+  Use {DynamicResource ...} for brushes so dark/light swaps live.
+  Colour format is #AARRGGBB where alpha matters.
+-->
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <ResourceDictionary.ThemeDictionaries>
+
+    <!-- ============ DARK (default) ============ -->
+    <ResourceDictionary x:Key="Dark">
+      <!-- Surfaces -->
+      <SolidColorBrush x:Key="Brush.Bg.Window"      Color="#0E0E10" />
+      <SolidColorBrush x:Key="Brush.Bg.Sunken"      Color="#0B0B0D" />
+      <SolidColorBrush x:Key="Brush.Surface1"       Color="#161618" />
+      <SolidColorBrush x:Key="Brush.Surface2"       Color="#1E1E22" />
+      <SolidColorBrush x:Key="Brush.Surface3"       Color="#2A2A30" />
+      <SolidColorBrush x:Key="Brush.Hover"          Color="#232327" />
+      <!-- Lines -->
+      <SolidColorBrush x:Key="Brush.Border"         Color="#26262A" />
+      <SolidColorBrush x:Key="Brush.Border.Strong"  Color="#34343A" />
+      <SolidColorBrush x:Key="Brush.Border.Hover"   Color="#45454D" />
+      <SolidColorBrush x:Key="Brush.Border.Glass"   Color="#1FFFFFFF" />
+      <!-- Text -->
+      <SolidColorBrush x:Key="Brush.Text"           Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Brush.Text2"          Color="#B4B4BC" />
+      <SolidColorBrush x:Key="Brush.Text3"          Color="#9A9AA2" />
+      <SolidColorBrush x:Key="Brush.Text.Disabled"  Color="#6B6B74" />
+      <!-- Actions -->
+      <SolidColorBrush x:Key="Brush.Primary"         Color="#F2F2F4" />
+      <SolidColorBrush x:Key="Brush.Primary.Hover"   Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Brush.Primary.Pressed" Color="#D8D8DD" />
+      <SolidColorBrush x:Key="Brush.OnPrimary"       Color="#111113" />
+      <SolidColorBrush x:Key="Brush.Record"          Color="#E5342A" />
+      <SolidColorBrush x:Key="Brush.Record.Hover"    Color="#F0453B" />
+      <SolidColorBrush x:Key="Brush.Record.Pressed"  Color="#C92B22" />
+      <SolidColorBrush x:Key="Brush.Destructive"     Color="#C2352B" />
+      <!-- Status -->
+      <SolidColorBrush x:Key="Brush.Success"        Color="#30B356" />
+      <SolidColorBrush x:Key="Brush.Success.Text"   Color="#6FDD8F" />
+      <SolidColorBrush x:Key="Brush.Warning"        Color="#F5A623" />
+      <SolidColorBrush x:Key="Brush.Warning.Text"   Color="#FFC56B" />
+      <SolidColorBrush x:Key="Brush.Warning.Tint"   Color="#29F5A623" />
+      <SolidColorBrush x:Key="Brush.Danger.Text"    Color="#F2A39C" />
+      <SolidColorBrush x:Key="Brush.Danger.Tint"    Color="#1AF2A39C" />
+      <SolidColorBrush x:Key="Brush.Selection"      Color="#4C8DFF" />
+      <SolidColorBrush x:Key="Brush.Focus"          Color="#FFFFFF" />
+      <!-- Glass: windows and anything that floats. Solid fallback = same colour at FF. -->
+      <SolidColorBrush x:Key="Brush.Glass.Window"   Color="#D10E0E10" />
+      <SolidColorBrush x:Key="Brush.Glass.Panel"    Color="#B816161A" />
+      <SolidColorBrush x:Key="Brush.Glass.Menu"     Color="#DB1E1E22" />
+      <SolidColorBrush x:Key="Brush.Scrim"          Color="#6B000000" />
+      <!-- Toggle -->
+      <SolidColorBrush x:Key="Brush.Toggle.On"      Color="#30B356" />
+      <SolidColorBrush x:Key="Brush.Toggle.Off"     Color="#3A3A40" />
+    </ResourceDictionary>
+
+    <!-- ============ LIGHT ============ -->
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="Brush.Bg.Window"      Color="#F6F6F8" />
+      <SolidColorBrush x:Key="Brush.Bg.Sunken"      Color="#EDEDF1" />
+      <SolidColorBrush x:Key="Brush.Surface1"       Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Brush.Surface2"       Color="#F0F0F3" />
+      <SolidColorBrush x:Key="Brush.Surface3"       Color="#E4E4E9" />
+      <SolidColorBrush x:Key="Brush.Hover"          Color="#EBEBEF" />
+      <SolidColorBrush x:Key="Brush.Border"         Color="#E2E2E7" />
+      <SolidColorBrush x:Key="Brush.Border.Strong"  Color="#CFCFD6" />
+      <SolidColorBrush x:Key="Brush.Border.Hover"   Color="#B8B8C0" />
+      <SolidColorBrush x:Key="Brush.Border.Glass"   Color="#1F000000" />
+      <SolidColorBrush x:Key="Brush.Text"           Color="#111113" />
+      <SolidColorBrush x:Key="Brush.Text2"          Color="#4A4A52" />
+      <SolidColorBrush x:Key="Brush.Text3"          Color="#6B6B74" />
+      <SolidColorBrush x:Key="Brush.Text.Disabled"  Color="#9A9AA2" />
+      <SolidColorBrush x:Key="Brush.Primary"         Color="#111113" />
+      <SolidColorBrush x:Key="Brush.Primary.Hover"   Color="#2A2A30" />
+      <SolidColorBrush x:Key="Brush.Primary.Pressed" Color="#000000" />
+      <SolidColorBrush x:Key="Brush.OnPrimary"       Color="#FFFFFF" />
+      <SolidColorBrush x:Key="Brush.Record"          Color="#D92D20" />
+      <SolidColorBrush x:Key="Brush.Record.Hover"    Color="#E63E31" />
+      <SolidColorBrush x:Key="Brush.Record.Pressed"  Color="#B8251A" />
+      <SolidColorBrush x:Key="Brush.Destructive"     Color="#C2352B" />
+      <SolidColorBrush x:Key="Brush.Success"        Color="#1E9E47" />
+      <SolidColorBrush x:Key="Brush.Success.Text"   Color="#1A7F3A" />
+      <SolidColorBrush x:Key="Brush.Warning"        Color="#D98A00" />
+      <SolidColorBrush x:Key="Brush.Warning.Text"   Color="#A15C00" />
+      <SolidColorBrush x:Key="Brush.Warning.Tint"   Color="#1FD98A00" />
+      <SolidColorBrush x:Key="Brush.Danger.Text"    Color="#C2352B" />
+      <SolidColorBrush x:Key="Brush.Danger.Tint"    Color="#14C2352B" />
+      <SolidColorBrush x:Key="Brush.Selection"      Color="#2563EB" />
+      <SolidColorBrush x:Key="Brush.Focus"          Color="#111113" />
+      <SolidColorBrush x:Key="Brush.Glass.Window"   Color="#E6F6F6F8" />
+      <SolidColorBrush x:Key="Brush.Glass.Panel"    Color="#D9FFFFFF" />
+      <SolidColorBrush x:Key="Brush.Glass.Menu"     Color="#E6FFFFFF" />
+      <SolidColorBrush x:Key="Brush.Scrim"          Color="#40000000" />
+      <SolidColorBrush x:Key="Brush.Toggle.On"      Color="#1E9E47" />
+      <SolidColorBrush x:Key="Brush.Toggle.Off"     Color="#CFCFD6" />
+    </ResourceDictionary>
+
+  </ResourceDictionary.ThemeDictionaries>
+
+  <!-- ============ SAME IN BOTH THEMES ============ -->
+
+  <!-- Markup colours (shapes drawn on the video; never change with theme) -->
+  <Color x:Key="Markup.Coral">#FF5A4E</Color>
+  <Color x:Key="Markup.Amber">#FFB020</Color>
+  <Color x:Key="Markup.Green">#2FBF71</Color>
+  <Color x:Key="Markup.Blue">#3B82F6</Color>
+  <Color x:Key="Markup.Purple">#8B5CF6</Color>
+  <Color x:Key="Markup.White">#F2F2F4</Color>
+  <Color x:Key="Markup.Black">#111111</Color>
+  <Color x:Key="Markup.Highlight">#FFD84D</Color>
+  <SolidColorBrush x:Key="Brush.Zoom"           Color="#8B5CF6" />
+
+  <!-- Type: Figtree. Bundle the TTFs as AvaloniaResource under Assets/Fonts. -->
+  <FontFamily x:Key="Font.App">avares://Showflow.App/Fonts#Figtree</FontFamily>
+  <x:Double x:Key="FontSize.Display">28</x:Double>   <!-- 700 -->
+  <x:Double x:Key="FontSize.Title">22</x:Double>     <!-- 700 -->
+  <x:Double x:Key="FontSize.TitleSm">18</x:Double>   <!-- 700 -->
+  <x:Double x:Key="FontSize.BodyLg">16</x:Double>    <!-- 500 -->
+  <x:Double x:Key="FontSize.Body">14</x:Double>      <!-- 400 / 600 for labels -->
+  <x:Double x:Key="FontSize.Small">13</x:Double>
+  <x:Double x:Key="FontSize.Caption">12</x:Double>   <!-- section labels: 600, uppercase, +0.6 tracking -->
+  <x:Double x:Key="FontSize.Timer">21</x:Double>     <!-- 600, tabular numbers (FontFeatures="tnum") -->
+  <x:Double x:Key="FontSize.Hero">18</x:Double>      <!-- Start recording, 700 -->
+
+  <!-- Spacing (4 px grid) -->
+  <x:Double x:Key="Space.1">4</x:Double>
+  <x:Double x:Key="Space.2">8</x:Double>
+  <x:Double x:Key="Space.3">12</x:Double>
+  <x:Double x:Key="Space.4">16</x:Double>
+  <x:Double x:Key="Space.5">20</x:Double>
+  <x:Double x:Key="Space.6">24</x:Double>
+  <x:Double x:Key="Space.8">32</x:Double>
+  <x:Double x:Key="Space.10">40</x:Double>
+
+  <!-- Radius -->
+  <CornerRadius x:Key="Radius.6">6</CornerRadius>     <!-- chips inside controls, kbd -->
+  <CornerRadius x:Key="Radius.8">8</CornerRadius>     <!-- icon buttons, inputs -->
+  <CornerRadius x:Key="Radius.10">10</CornerRadius>   <!-- buttons, cards, groups -->
+  <CornerRadius x:Key="Radius.12">12</CornerRadius>   <!-- dialog buttons, windows, record button -->
+  <CornerRadius x:Key="Radius.16">16</CornerRadius>   <!-- dialogs -->
+  <CornerRadius x:Key="Radius.Pill">999</CornerRadius>
+
+  <!-- Control heights -->
+  <x:Double x:Key="Height.Control">36</x:Double>      <!-- inputs, small buttons, menu items 34 -->
+  <x:Double x:Key="Height.Button">40</x:Double>       <!-- top bar, settings -->
+  <x:Double x:Key="Height.Button.Lg">48</x:Double>    <!-- dialog footers, first run -->
+  <x:Double x:Key="Height.Row">58</x:Double>          <!-- record panel device rows; option rows 42 -->
+  <x:Double x:Key="Height.Record">68</x:Double>       <!-- Start recording -->
+  <x:Double x:Key="Height.Bar">64</x:Double>          <!-- floating recording bar -->
+  <x:Double x:Key="Height.TitleBar">40</x:Double>     <!-- Home/Settings; editor top bar 52 -->
+  <x:Double x:Key="Size.Touch.Min">44</x:Double>
+  <x:Double x:Key="Size.Icon.Sm">16</x:Double>
+  <x:Double x:Key="Size.Icon">18</x:Double>
+  <x:Double x:Key="Size.Icon.Lg">20</x:Double>
+
+  <!-- Layout -->
+  <x:Double x:Key="Width.RecordPanel">352</x:Double>
+  <x:Double x:Key="Width.SidePanel">340</x:Double>
+  <x:Double x:Key="Width.ToolRail">64</x:Double>
+  <x:Double x:Key="Width.Card.Min">220</x:Double>
+  <x:Double x:Key="Height.Timeline">280</x:Double>
+
+  <!-- Glass blur (where the platform supports it) -->
+  <x:Double x:Key="Blur.Window">30</x:Double>
+  <x:Double x:Key="Blur.Panel">28</x:Double>
+
+  <!-- Motion (set to 0 when Reduce Motion is on) -->
+  <x:TimeSpan x:Key="Motion.Fast">0:0:0.12</x:TimeSpan>
+  <x:TimeSpan x:Key="Motion.Normal">0:0:0.18</x:TimeSpan>
+  <x:TimeSpan x:Key="Tooltip.Delay">0:0:0.5</x:TimeSpan>
+
+</ResourceDictionary>

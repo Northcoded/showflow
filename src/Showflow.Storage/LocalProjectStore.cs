@@ -81,6 +81,76 @@ public sealed class LocalProjectStore
         return result.OrderByDescending(p => p.CreatedAt).ToArray();
     }
 
+    /// <summary>Recordings in the Trash, with when they were put there and how much space they take.</summary>
+    public sealed record Trashed(RecordingProject Project, DateTimeOffset DeletedAt, long Bytes);
+
+    public string TrashDirectory => Path.Combine(RootDirectory, ".trash");
+    private string TrashedFolder(Guid id) => Path.Combine(TrashDirectory, id.ToString("N"));
+
+    /// <summary>Moves a recording to the Trash, where it can be restored until the Trash is emptied.</summary>
+    public void MoveToTrash(Guid id)
+    {
+        if (!Directory.Exists(FolderOf(id))) return;
+        Directory.CreateDirectory(TrashDirectory);
+        if (Directory.Exists(TrashedFolder(id))) Directory.Delete(TrashedFolder(id), true);
+        for (var attempt = 1; ; attempt++)
+            try { Directory.Move(FolderOf(id), TrashedFolder(id)); break; }
+            catch (Exception e) when (attempt < 15 && (e is IOException || e is UnauthorizedAccessException)) { Thread.Sleep(100); }
+        File.WriteAllText(Path.Combine(TrashedFolder(id), "deleted.txt"), DateTimeOffset.UtcNow.ToString("O"));
+    }
+
+    public void Restore(Guid id)
+    {
+        if (!Directory.Exists(TrashedFolder(id))) return;
+        if (Directory.Exists(FolderOf(id))) throw new IOException("A recording with the same name is already in your list.");
+        File.Delete(Path.Combine(TrashedFolder(id), "deleted.txt"));
+        Directory.Move(TrashedFolder(id), FolderOf(id));
+    }
+
+    public async Task<IReadOnlyList<Trashed>> ListTrashAsync(CancellationToken ct = default)
+    {
+        if (!Directory.Exists(TrashDirectory)) return [];
+        var list = new List<Trashed>();
+        foreach (var folder in Directory.EnumerateDirectories(TrashDirectory))
+        {
+            try
+            {
+                var p = Read(await File.ReadAllTextAsync(Path.Combine(folder, "project.json"), ct));
+                var when = File.Exists(Path.Combine(folder, "deleted.txt")) && DateTimeOffset.TryParse(await File.ReadAllTextAsync(Path.Combine(folder, "deleted.txt"), ct), out var t) ? t : Directory.GetLastWriteTimeUtc(folder);
+                list.Add(new(p, when, new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length)));
+            }
+            catch (Exception e) when (e is JsonException or IOException or NotSupportedException or InvalidOperationException or FormatException or UnauthorizedAccessException) { }
+        }
+        return list.OrderByDescending(t => t.DeletedAt).ToArray();
+    }
+
+    public void DeleteForGood(Guid id) => DeleteFolder(TrashedFolder(id));
+
+    public void EmptyTrash() => DeleteFolder(TrashDirectory);
+
+    /// <summary>Empties what has been in the Trash longer than the given number of days. 0 keeps everything.</summary>
+    public async Task EmptyOlderThanAsync(int days)
+    {
+        if (days <= 0) return;
+        foreach (var t in await ListTrashAsync())
+            if (DateTimeOffset.UtcNow - t.DeletedAt > TimeSpan.FromDays(days)) DeleteForGood(t.Project.Id);
+    }
+
+    /// <summary>Space left where recordings are kept, or null when it can't be told.</summary>
+    public long? FreeSpace()
+    {
+        try { Directory.CreateDirectory(RootDirectory); return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(RootDirectory))!).AvailableFreeSpace; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    private static void DeleteFolder(string folder)
+    {
+        for (var attempt = 1; Directory.Exists(folder); attempt++)
+            try { Directory.Delete(folder, recursive: true); }
+            catch (Exception e) when (attempt < 15 && (e is IOException || e is UnauthorizedAccessException)) { Thread.Sleep(100); }
+    }
+
+    /// <summary>Deletes a recording straight away, without the Trash. For recordings that never really existed.</summary>
     public void Delete(Guid id)
     {
         for (var attempt = 1; Directory.Exists(FolderOf(id)); attempt++)

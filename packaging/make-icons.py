@@ -6,11 +6,13 @@ names = dict(Back="chevron-left", Play="play", Pause="pause", StepBack="step-bac
     Select="mouse-pointer-2", Split="square-split-horizontal", Cut="scissors", Marker="bookmark", Polish="sparkles", Share="share", Video="film", Guide="list-ordered",
     Picture="image", Package="package", Monitor="monitor", Window="app-window", Mic="mic", Speaker="volume-2", Settings="sliders-horizontal", Import="folder-open",
     Trash="trash-2", Copy="copy", More="ellipsis", Down="chevron-down", Plus="plus", Minus="minus", Stop="square", Speech="audio-lines", Check="check",
-    Download="download", Refresh="refresh-cw", Captions="captions", Restore="rotate-ccw", Record="circle", Blur="droplet", Mask="rectangle-horizontal", Pixelate="grid-3x3", Close="x", Bot="bot")
+    Download="download", Refresh="refresh-cw", Captions="captions", Restore="rotate-ccw", Record="circle", Blur="droplet", Mask="rectangle-horizontal", Pixelate="grid-3x3", Close="x", Bot="bot", Search="search", Sort="arrow-up-down", Drive="hard-drive", Pencil="pencil", Gear="settings", Folder="folder", Info="info", Warning="triangle-alert", MicOff="mic-off", Camera="video", Keyboard="keyboard", Access="accessibility", Sun="sun")
 def f(v): return ("%.3f" % float(v)).rstrip("0").rstrip(".")
 def path(e):
     g = lambda k, d=0: float(e.get(k, d)); t = e.tag.split("}")[-1]
-    if t == "path": return e.get("d")
+    # Each Lucide shape starts a fresh path, where a first lowercase "m" is absolute; joined into one path it would
+    # become relative to the end of the last shape, so it is made absolute here.
+    if t == "path": return re.sub(r"^m(-?[\d.]+)[ ,]?(-?[\d.]+)", lambda m: f"M{m[1]} {m[2]}" + ("l" if re.match(r"\s*[-\d.]", e.get("d")[m.end():]) else ""), e.get("d").strip())
     if t in ("circle", "ellipse"):
         rx = g("r") or g("rx"); ry = g("r") or g("ry"); x, y = g("cx"), g("cy")
         return f"M{f(x-rx)} {f(y)}a{f(rx)} {f(ry)} 0 1 0 {f(2*rx)} 0a{f(rx)} {f(ry)} 0 1 0 {f(-2*rx)} 0z"

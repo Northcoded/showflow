@@ -17,12 +17,16 @@ internal sealed class SpeechPanel : UserControl
     public string Summary { get; private set; } = "";
     private readonly Dictionary<string, (CancellationTokenSource Stop, TextBlock Shown)> _downloads = [];
 
+    private readonly TextBlock _heading = Ui.Text("Speech models", 17, true);
+    /// <summary>In Settings the page already has a heading.</summary>
+    public bool Embedded { set => _heading.IsVisible = !value; }
+
     public SpeechPanel()
     {
         var words = new Button { Content = Ui.IconText(Icons.Text, "Word list for names and terms…") }.Quiet();
         words.Click += async (_, _) => await WordListDialog.ShowAsync(this);
         Width = 380;
-        Content = Dialogs.Spaced(Ui.Text("Speech models", 17, true), _summary, _rows, words);
+        Content = Dialogs.Spaced(_heading, _summary, _rows, words);
         Transcriber.CleanUp();
         Refresh();
         AttachedToVisualTree += (_, _) => Refresh(); // the editor may have downloaded one meanwhile
@@ -62,8 +66,8 @@ internal sealed class SpeechPanel : UserControl
         var inside = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(mark, Dock.Left); mark.Margin = new Thickness(0, 0, 12, 0);
         inside.Children.Add(mark); inside.Children.Add(text);
-        var pick = new Button { Classes = { "card" }, Content = new Border { Padding = new Thickness(10, 7), Child = inside }, Opacity = m.IsHere || downloading ? 1 : 0.55, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
-        if (selected) pick.Background = Ui.Raised;
+        var pick = new Button { Classes = { "card" }, HorizontalAlignment = HorizontalAlignment.Stretch, Content = new Border { Padding = new Thickness(10, 7), Child = inside }, Opacity = m.IsHere || downloading ? 1 : 0.55, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
+        pick.Classes.Set("on", selected);
         ToolTip.SetTip(pick, m.IsHere ? (selected ? "In use" : "Use this model") : downloading ? "Downloading" : $"Download and use this model ({m.Megabytes} MB)");
         pick.Click += (_, _) =>
         {

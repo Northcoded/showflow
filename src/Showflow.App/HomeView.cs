@@ -1,11 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using Showflow.Core;
 using Showflow.Media;
 using Showflow.Media.Capture;
@@ -13,163 +13,387 @@ using Showflow.Storage;
 
 namespace Showflow.App;
 
-/// <summary>One thing to do (record), and everything recorded so far.</summary>
+/// <summary>
+/// The home window from the design: the record panel on the left, every recording on the right, with search,
+/// client filters and sorting.
+/// </summary>
 internal sealed class HomeView : UserControl
 {
     private static readonly AudioDevice NoMic = new("", "No microphone", false, false), NoSound = new("", "No computer sound", false, true);
     private readonly MainWindow _main;
-    private readonly ComboBox _source = new(), _mic = new(), _system = new();
-    private readonly TextBlock _status = Ui.Text("", 14, color: Ui.Dim), _empty = Ui.Text("Your recordings will appear here. Press the round button to make the first one, or import a video you already have.", 14, color: Ui.Dim);
-    private readonly WrapPanel _cards = new() { ItemSpacing = 18, LineSpacing = 18 };
+    private readonly RowPicker<CaptureSource> _source;
+    private readonly RowPicker<AudioDevice> _mic, _system;
+    private readonly ToggleSwitch _micOn = Switch("Record the microphone"), _systemOn = Switch("Record computer sound");
+    private readonly Button _screenKind, _windowKind;
     private readonly Button _record;
+    private readonly TextBlock _disk = Ui.Text("", 12, color: Ui.Faint), _count = Ui.Text("", 13, color: Ui.Faint);
+    private readonly Border _lowDisk = new() { Classes = { "notice" }, IsVisible = false };
+    private readonly WrapPanel _cards = new() { ItemSpacing = 16, LineSpacing = 16 };
+    private readonly WrapPanel _chips = new() { ItemSpacing = 8, LineSpacing = 8 };
+    private readonly TextBox _search = new() { Watermark = "Search", Width = 200, Padding = new Thickness(34, 8, 10, 8) };
+    private readonly Button _sort;
+    private readonly Control _emptyState, _noMatch;
+    private readonly ScrollViewer _scroll;
+    private IReadOnlyList<CaptureSource> _sources = [];
+    private IReadOnlyList<RecordingProject> _projects = [];
+    private string? _client;
     private bool _starting;
 
     public HomeView(MainWindow main)
     {
         _main = main;
-        var settings = AppSettings.Current;
+        var s = AppSettings.Current;
 
-        var speech = new SpeechPanel();
-        var speechButton = new Button { Content = Ui.IconText(Icons.Speech, speech.Summary, down: true), Flyout = new Flyout { Content = speech, Placement = PlacementMode.BottomEdgeAlignedRight } }.Quiet();
-        ToolTip.SetTip(speechButton, "Download, choose and delete speech models");
-        speech.Changed += () => speechButton.Content = Ui.IconText(Icons.Speech, speech.Summary, down: true);
-        var assistant = new AssistantPanel();
-        var assistantButton = new Button { Content = Ui.IconText(Icons.Bot, AssistantPanel.Summary, down: true), Flyout = new Flyout { Content = assistant, Placement = PlacementMode.BottomEdgeAlignedRight } }.Quiet();
-        ToolTip.SetTip(assistantButton, "Optional AI helper for titles, chapters and summaries, using your own Ollama");
-        assistant.Changed += () => assistantButton.Content = Ui.IconText(Icons.Bot, AssistantPanel.Summary, down: true);
-        var name = Ui.Text("Showflow", 20, true);
-        var header = new DockPanel { Margin = new Thickness(28, 18, 20, 0) };
-        var tools = Ui.Row(assistantButton, speechButton); tools.Spacing = 4;
-        DockPanel.SetDock(tools, Dock.Right);
-        header.Children.Add(tools); header.Children.Add(name);
+        // ---- The record panel ----
+        _screenKind = KindButton(Icons.Monitor, "Screen"); _windowKind = KindButton(Icons.Window, "Window");
+        _screenKind.Click += (_, _) => SetKind("Screen"); _windowKind.Click += (_, _) => SetKind("Window");
+        var kinds = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 3, Children = { _screenKind, _windowKind } };
+        Grid.SetColumn(_windowKind, 1);
 
-        _record = new Button { Classes = { "record" }, Content = new Avalonia.Controls.Shapes.Ellipse { Width = 36, Height = 36, Fill = Ui.OnAccent } };
-        Avalonia.Automation.AutomationProperties.SetName(_record, "Start recording");
+        _source = new RowPicker<CaptureSource>(Icons.Monitor, "Display", c => c.Name) { Tall = true };
+        _mic = new RowPicker<AudioDevice>(Icons.Mic, "Microphone", a => a.Name) { Tall = true };
+        _system = new RowPicker<AudioDevice>(Icons.Speaker, "Computer sound", a => a.Name) { Tall = true };
+        _micOn.IsCheckedChanged += (_, _) => { _mic.Dimmed = _micOn.IsChecked != true; SaveAudio(); };
+        _systemOn.IsCheckedChanged += (_, _) => { _system.Dimmed = _systemOn.IsChecked != true; SaveAudio(); };
+        _mic.Changed += _ => SaveAudio(); _system.Changed += _ => SaveAudio();
+        var devices = Group(_source, WithSwitch(_mic, _micOn), WithSwitch(_system, _systemOn));
+
+        var fps = new RowPicker<int>(null, "Frame rate", v => $"{v} fps") { Items = [30, 60, 15], Selected = s.FrameRate, Inline = true };
+        fps.Changed += v => AppSettings.Change(x => x with { FrameRate = v });
+        var pointer = new RowPicker<bool>(null, "Pointer", v => v ? "Shown" : "Hidden") { Items = [true, false], Selected = !s.HidePointer, Inline = true };
+        pointer.Changed += v => AppSettings.Change(x => x with { HidePointer = !v });
+        var quality = new RowPicker<bool>(null, "Quality", v => v ? "High" : "Standard") { Items = [true, false], Selected = s.HighQuality, Inline = true };
+        quality.Changed += v => { AppSettings.Change(x => x with { HighQuality = v }); ShowDisk(); };
+        var options = Group(fps, pointer, quality);
+
+        var dot = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), BorderBrush = Brushes.White, BorderThickness = new Thickness(2.5), VerticalAlignment = VerticalAlignment.Center,
+            Child = new Avalonia.Controls.Shapes.Ellipse { Width = 12, Height = 12, Fill = Brushes.White } };
+        var key = new Border { Classes = { "kbd" }, Background = new SolidColorBrush(Colors.White, 0.18), VerticalAlignment = VerticalAlignment.Center, Child = new TextBlock { Text = "Ctrl+Shift+R", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White } };
+        var label = new TextBlock { Text = "Start recording", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0), FontSize = 18, FontWeight = FontWeight.Bold, Foreground = Brushes.White };
+        var inside = new DockPanel { Children = { dot, key, label } };
+        DockPanel.SetDock(dot, Dock.Left); DockPanel.SetDock(key, Dock.Right);
+        _record = new Button { Classes = { "record" }, Content = inside, Margin = new Thickness(0, 4, 0, 0) };
+        ToolTip.SetTip(_record, "Start recording  Ctrl+Shift+R");
+        Avalonia.Automation.AutomationProperties.SetName(_record, "Start recording, Ctrl+Shift+R");
         _record.Click += async (_, _) => await Ui.Guard(_record, StartAsync);
-        var title = Ui.Text("Start recording", 22, true); title.TextAlignment = TextAlignment.Center;
-        _status.TextAlignment = TextAlignment.Center; _status.Text = Hint;
 
-        var fps = Ui.Choice(new[] { 30, 60, 15 }, settings.FrameRate, v => AppSettings.Change(s => s with { FrameRate = v }));
-        var options = new Button
-        {
-            Content = Ui.Icon(Icons.Settings, 19), Flyout = new Flyout
-            {
-                Placement = PlacementMode.Bottom, Content = Dialogs.Spaced(Ui.Labeled("Frames per second", fps),
-                    Ui.Check("Show the mouse pointer", !settings.HidePointer, v => AppSettings.Change(s => s with { HidePointer = !v })),
-                    Ui.Check("Higher quality (bigger files)", settings.HighQuality, v => AppSettings.Change(s => s with { HighQuality = v })))
-            }
-        };
-        options.Classes.Add("icon"); ToolTip.SetTip(options, "More recording options"); Avalonia.Automation.AutomationProperties.SetName(options, "More recording options");
-        var pickers = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, ItemSpacing = 10, LineSpacing = 10 };
-        foreach (var (icon, box, tip) in new[] { (Icons.Monitor, _source, "What to record"), (Icons.Mic, _mic, "Microphone"), (Icons.Speaker, _system, "Computer sound") }) pickers.Children.Add(Picker(icon, box, tip));
-        pickers.Children.Add(options);
+        var diskLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Ui.Icon(Icons.Drive, 15, Ui.Faint), _disk } };
+        var panelTop = new StackPanel { Spacing = 12, Children = { Section("Record"), new Border { Classes = { "track" }, Child = kinds }, devices, options, _record, _lowDisk } };
+        var panel = new DockPanel { Margin = new Thickness(20, 18, 20, 18) };
+        DockPanel.SetDock(diskLine, Dock.Bottom); panel.Children.Add(diskLine); panel.Children.Add(new ScrollViewer { Content = panelTop, Margin = new Thickness(0, 0, 0, 12) });
+        var left = new Border { Width = 352, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 1, 0), Child = panel };
 
-        var middle = new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(40, 34, 40, 30) };
-        _record.HorizontalAlignment = HorizontalAlignment.Center; _record.Margin = new Thickness(0, 0, 0, 6);
-        pickers.Margin = new Thickness(0, 16, 0, 0);
-        middle.Children.AddRange([_record, title, _status, pickers]);
-        var stage = new Panel { Children = { new Border { Background = Ui.Stage, CornerRadius = new CornerRadius(14) }, new Viewfinder { Margin = new Thickness(18) }, middle } };
+        // ---- The recordings ----
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { new TextBlock { Text = "Recordings", FontSize = 28, FontWeight = FontWeight.Bold }, _count } };
+        _count.VerticalAlignment = VerticalAlignment.Bottom; _count.Margin = new Thickness(0, 0, 0, 5);
+        var magnifier = Ui.Icon(Icons.Search, 16, Ui.Faint); magnifier.Margin = new Thickness(12, 0, 0, 0); magnifier.HorizontalAlignment = HorizontalAlignment.Left; magnifier.IsHitTestVisible = false;
+        _search.TextChanged += (_, _) => ShowCards();
+        Avalonia.Automation.AutomationProperties.SetName(_search, "Search recordings");
+        var open = Ui.Menu(new Button { Content = Ui.IconText(Icons.Import, "Open", down: true) },
+            Ui.Item(Icons.Video, "Import a video…", ImportVideoAsync, "Ctrl+I"), Ui.Item(Icons.Package, "Open a project…", OpenPackageAsync, "Ctrl+O"));
+        ((MenuFlyout)open.Flyout!).Placement = PlacementMode.BottomEdgeAlignedRight;
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new Panel { Children = { _search, magnifier } }, open } };
+        var top = new DockPanel { Children = { tools, title } }; DockPanel.SetDock(tools, Dock.Right);
 
-        var listTop = new DockPanel { Margin = new Thickness(0, 30, 0, 14) };
-        var import = Ui.Menu(new Button { Content = Ui.IconText(Icons.Import, "Open", down: true) }.Quiet(), Ui.Item(Icons.Video, "Import a video…", ImportVideoAsync), Ui.Item(Icons.Package, "Open a .showflow project…", OpenPackageAsync));
-        DockPanel.SetDock(import, Dock.Right);
-        listTop.Children.Add(import); listTop.Children.Add(Ui.Text("Recordings", 18, true));
+        _sort = new Button { Classes = { "ghost", "small" } };
+        _sort.Flyout = SortMenu();
+        ShowSort();
+        var filters = new DockPanel { Margin = new Thickness(0, 16, 0, 16), Children = { _sort, _chips } }; DockPanel.SetDock(_sort, Dock.Right);
 
-        var page = new StackPanel { MaxWidth = 1052, Margin = new Thickness(28, 16, 28, 40), Children = { stage, listTop, _empty, _cards } };
-        var all = new DockPanel(); DockPanel.SetDock(header, Dock.Top);
-        all.Children.Add(header); all.Children.Add(new ScrollViewer { Content = page });
-        Content = all;
+        _emptyState = EmptyState();
+        _noMatch = Ui.Text("No recordings match. Try another word or client.", 14, color: Ui.Dim);
+        _noMatch.IsVisible = false;
+        _scroll = new ScrollViewer { Content = new StackPanel { Children = { _cards, _noMatch } } };
+        _scroll.SizeChanged += (_, _) => Layout();
+        var right = new DockPanel { Margin = new Thickness(28, 22, 28, 0) };
+        DockPanel.SetDock(top, Dock.Top); DockPanel.SetDock(filters, Dock.Top);
+        right.Children.AddRange([top, filters, new Panel { Children = { _scroll, _emptyState } }]);
 
-        AttachedToVisualTree += async (_, _) => await RefreshDevicesAsync();
+        var body = new DockPanel { Children = { left, right } }; DockPanel.SetDock(left, Dock.Left);
+        Content = new DockPanel { Children = { _main.TitleBar(), body } };
+        DockPanel.SetDock((Control)((DockPanel)Content).Children[0], Dock.Top);
+
+        SetKind(s.CaptureKind, save: false);
+        ShowDisk();
+        AttachedToVisualTree += async (_, _) => { await RefreshDevicesAsync(); ShowDisk(); };
         // A microphone plugged in meanwhile is simply there when the window is used again.
         main.Activated += async (_, _) => { if (IsEffectivelyVisible && !_starting) await RefreshDevicesAsync(); };
+        KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+Shift+R"), Command = new Command(() => { if (_record.IsEnabled) _ = Ui.Guard(_record, StartAsync); }) });
+        KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+I"), Command = new Command(() => _ = Ui.Guard(open, ImportVideoAsync)) });
+        KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+O"), Command = new Command(() => _ = Ui.Guard(open, OpenPackageAsync)) });
+        KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+F"), Command = new Command(() => _search.Focus()) });
     }
 
-    private static string Hint => CaptureSources.IsWayland ? "Your desktop will ask what to share." : "Everything stays on this computer.";
+    // ---------------- Record panel ----------------
 
-    private static Control Picker(string icon, ComboBox box, string tip)
+    private static TextBlock Section(string text) => new() { Text = text.ToUpperInvariant(), Classes = { "section" } };
+    private static ToggleSwitch Switch(string name)
     {
-        box.Width = 250; box.Padding = new Thickness(40, 8, 8, 8); box.MinHeight = 38; ToolTip.SetTip(box, tip);
-        Avalonia.Automation.AutomationProperties.SetName(box, tip);
-        box.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<object>((o, _) => new TextBlock { Text = o?.ToString(), TextTrimming = TextTrimming.CharacterEllipsis });
-        var i = Ui.Icon(icon, 18, Ui.Dim); i.HorizontalAlignment = HorizontalAlignment.Left; i.Margin = new Thickness(13, 0, 0, 0); i.IsHitTestVisible = false;
-        return new Panel { Children = { box, i } };
+        var t = new ToggleSwitch { OnContent = null, OffContent = null, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        Avalonia.Automation.AutomationProperties.SetName(t, name);
+        return t;
+    }
+    private static Control WithSwitch(Control row, ToggleSwitch toggle)
+    {
+        var d = new DockPanel { Children = { toggle, row } }; DockPanel.SetDock(toggle, Dock.Right);
+        return d;
+    }
+    private static Border Group(params Control[] rows)
+    {
+        var list = new StackPanel();
+        for (var i = 0; i < rows.Length; i++)
+        {
+            if (i > 0) list.Children.Add(new Border { Height = 1, Background = AppTheme.Border, Margin = new Thickness(10, 2) });
+            list.Children.Add(rows[i]);
+        }
+        return new Border { Classes = { "group" }, Child = list };
+    }
+    private static Button KindButton(string icon, string text)
+    {
+        var b = new Button { Classes = { "tab" }, Height = 56, HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = new StackPanel { Spacing = 4, Children = { Ui.Icon(icon, 20), new TextBlock { Text = text, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center } } } };
+        ((StackPanel)b.Content).Children[0].HorizontalAlignment = HorizontalAlignment.Center;
+        return b;
+    }
+
+    private void SetKind(string kind, bool save = true)
+    {
+        kind = kind == "Window" ? "Window" : "Screen";
+        _screenKind.Classes.Set("on", kind == "Screen"); _windowKind.Classes.Set("on", kind == "Window");
+        if (save) AppSettings.Change(x => x with { CaptureKind = kind });
+        _source.Caption = kind == "Window" ? "Window" : "Display";
+        _source.Icon = kind == "Window" ? Icons.Window : Icons.Monitor;
+        ShowSources();
+    }
+
+    private void ShowSources()
+    {
+        var kind = AppSettings.Current.CaptureKind == "Window" ? SourceKind.Window : SourceKind.Monitor;
+        var list = _sources.Where(x => x.Kind == kind).ToList();
+        var before = _source.Selected;
+        _source.Items = list;
+        _source.Selected = before is not null && list.Contains(before) ? before : list.FirstOrDefault();
+        _source.Empty = kind == SourceKind.Window ? "No windows found" : "No screen found";
+        _record.IsEnabled = _source.Selected is not null;
+    }
+
+    private void SaveAudio() => AppSettings.Change(x => x with
+    {
+        Microphone = _micOn.IsChecked == true ? _mic.Selected?.Id ?? "" : "",
+        SystemAudio = _systemOn.IsChecked == true ? _system.Selected?.Id ?? "" : "",
+    });
+
+    private void ShowDisk()
+    {
+        var free = _main.Store.FreeSpace();
+        if (free is null) { _disk.Text = ""; _lowDisk.IsVisible = false; return; }
+        var gbPerHour = AppSettings.Current.HighQuality ? 5.0 : 2.0; // what a busy screen typically takes
+        var hours = free.Value / 1e9 / gbPerHour;
+        var at = AppSettings.Current.HighQuality ? "High" : "Standard";
+        var size = free.Value >= 10e9 ? $"{free.Value / 1e9:0} GB" : $"{free.Value / 1e9:0.0} GB";
+        var time = hours >= 2 ? $"about {Math.Floor(hours):0} hours" : $"about {Math.Max(0, Math.Floor(hours * 60)):0} min";
+        _disk.Text = $"{size} free, {time} at {at}";
+        _lowDisk.IsVisible = hours < 0.5;
+        if (_lowDisk.IsVisible)
+            _lowDisk.Child = new DockPanel
+            {
+                Children =
+                {
+                    new Border { Child = Ui.Icon(Icons.Warning, 18, AppTheme.WarningText), Margin = new Thickness(0, 1, 10, 0), VerticalAlignment = VerticalAlignment.Top },
+                    new StackPanel { Spacing = 2, Children = { new TextBlock { Text = $"{size} free, {time} at {at}", FontWeight = FontWeight.SemiBold }, new TextBlock { Text = "Empty the Trash or lower the quality to record longer.", TextWrapping = TextWrapping.Wrap, FontSize = 13 } } },
+                }
+            };
+        if (_lowDisk.Child is DockPanel d) DockPanel.SetDock(d.Children[0], Dock.Left);
     }
 
     private async Task RefreshDevicesAsync()
     {
-        static void Fill<T>(ComboBox box, IReadOnlyList<T> items, Func<T, bool> keep, T fallback) where T : notnull
-        {
-            if (box.IsDropDownOpen || box.ItemsSource is IEnumerable<T> old && old.SequenceEqual(items)) return;
-            var before = box.SelectedItem; box.ItemsSource = items;
-            box.SelectedItem = before is T b && items.Contains(b) ? b : items.Where(keep).Cast<object?>().FirstOrDefault() ?? fallback;
-        }
         var s = AppSettings.Current;
-        var sources = await Task.Run(CaptureSources.List);
-        if (sources.Count > 0) Fill(_source, sources, _ => false, sources[0]);
+        _sources = await Task.Run(CaptureSources.List);
+        ShowSources();
         IReadOnlyList<AudioDevice> audio = [];
-        try { audio = await CaptureSources.ListAudioAsync(); } catch (Exception e) { _status.Text = "Sound devices could not be listed: " + e.Message; }
-        var mics = audio.Where(a => !a.IsSystemAudio).Append(NoMic).ToList();
-        Fill(_mic, mics, a => a.Id == s.Microphone, mics.FirstOrDefault(a => a.IsDefault) ?? mics[0]);
-        Fill(_system, audio.Where(a => a.IsSystemAudio).Prepend(NoSound).ToList(), a => a.Id == s.SystemAudio, NoSound);
-        _record.IsEnabled = sources.Count > 0;
-        if (sources.Count == 0) _status.Text = "No screen was found to record. You can still import a video.";
+        try { audio = await CaptureSources.ListAudioAsync(); } catch (Exception e) { _main.Toast("Sound devices could not be listed: " + e.Message); }
+        var mics = audio.Where(a => !a.IsSystemAudio).ToList();
+        var outs = audio.Where(a => a.IsSystemAudio).ToList();
+        _mic.Items = mics; _system.Items = outs;
+        _mic.Empty = "No microphone found"; _system.Empty = "Not available";
+        if (_mic.Selected is null || !mics.Contains(_mic.Selected)) _mic.Selected = mics.FirstOrDefault(a => a.Id == s.Microphone) ?? mics.FirstOrDefault(a => a.IsDefault) ?? mics.FirstOrDefault();
+        if (_system.Selected is null || !outs.Contains(_system.Selected)) _system.Selected = outs.FirstOrDefault(a => a.Id == s.SystemAudio) ?? outs.FirstOrDefault(a => a.IsDefault) ?? outs.FirstOrDefault();
+        _micOn.IsChecked = mics.Count > 0 && s.Microphone != "";
+        _systemOn.IsChecked = outs.Count > 0 && s.SystemAudio is { Length: > 0 };
+        _micOn.IsEnabled = mics.Count > 0; _systemOn.IsEnabled = outs.Count > 0;
     }
 
     private async Task StartAsync()
     {
-        if (_source.SelectedItem is not CaptureSource source) throw new InvalidOperationException("Choose what to record first.");
-        var mic = _mic.SelectedItem as AudioDevice ?? NoMic; var system = _system.SelectedItem as AudioDevice ?? NoSound;
-        AppSettings.Change(x => x with { Microphone = mic.Id, SystemAudio = system.Id });
+        if (_source.Selected is not { } source) throw new InvalidOperationException("Choose what to record first.");
+        var mic = _micOn.IsChecked == true ? _mic.Selected : null;
+        var system = _systemOn.IsChecked == true ? _system.Selected : null;
         var s = AppSettings.Current;
         _starting = true; Trace.Mark("record pressed");
-        _status.Text = source.ChosenByDesktop ? "Choose what to share in your desktop’s window." : "Starting…";
         try
         {
             await _main.RecordAsync(new RecordingOptions(source)
             {
-                Microphone = mic.Id.Length > 0 ? mic : null, SystemAudio = system.Id.Length > 0 ? system : null,
-                FrameRate = s.FrameRate, HighQuality = s.HighQuality, ShowCursor = !s.HidePointer
+                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, ShowCursor = !s.HidePointer
             });
         }
-        finally { _starting = false; _status.Text = Hint; }
+        finally { _starting = false; }
     }
+
+    // ---------------- Recordings ----------------
 
     public async Task RefreshAsync()
     {
-        var projects = await _main.Store.ListAsync();
+        _projects = await _main.Store.ListAsync();
+        var clients = _projects.Select(p => p.Client?.Trim()).OfType<string>().Where(c => c.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        if (_client is not null && !clients.Contains(_client, StringComparer.OrdinalIgnoreCase)) _client = null;
+        _chips.Children.Clear();
+        if (clients.Count > 0)
+        {
+            _chips.Children.Add(Chip("All clients", null));
+            foreach (var c in clients) _chips.Children.Add(Chip(c, c));
+        }
+        ShowCards();
+        ShowDisk();
+    }
+
+    private Button Chip(string text, string? client)
+    {
+        var b = new Button { Classes = { "chip" }, Content = text };
+        b.Classes.Set("on", string.Equals(_client, client, StringComparison.OrdinalIgnoreCase));
+        b.Click += (_, _) => { _client = client; foreach (var c in _chips.Children.OfType<Button>()) c.Classes.Set("on", c == b); ShowCards(); };
+        return b;
+    }
+
+    private static readonly (string Key, string Name)[] Sorts = [("newest", "Newest first"), ("oldest", "Oldest first"), ("name", "Name"), ("longest", "Longest first")];
+    private MenuFlyout SortMenu()
+    {
+        var f = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        foreach (var (k, n) in Sorts) f.Items.Add(Ui.Item(Icons.Sort, n, () => { AppSettings.Change(x => x with { SortBy = k }); ShowSort(); ShowCards(); }));
+        return f;
+    }
+    private void ShowSort() => _sort.Content = Ui.IconText(Icons.Sort, Sorts.FirstOrDefault(x => x.Key == AppSettings.Current.SortBy).Name ?? "Newest first");
+
+    private void ShowCards()
+    {
+        var words = (_search.Text ?? "").Trim();
+        IEnumerable<RecordingProject> shown = _projects;
+        if (_client is not null) shown = shown.Where(p => string.Equals(p.Client?.Trim(), _client, StringComparison.OrdinalIgnoreCase));
+        if (words.Length > 0) shown = shown.Where(p => p.Title.Contains(words, StringComparison.OrdinalIgnoreCase) || (p.Client ?? "").Contains(words, StringComparison.OrdinalIgnoreCase));
+        shown = AppSettings.Current.SortBy switch
+        {
+            "oldest" => shown.OrderBy(p => p.CreatedAt),
+            "name" => shown.OrderBy(p => p.Title, StringComparer.CurrentCultureIgnoreCase),
+            "longest" => shown.OrderByDescending(p => Timeline.OutputDuration(p)),
+            _ => shown.OrderByDescending(p => p.CreatedAt),
+        };
+        var list = shown.ToList();
         _cards.Children.Clear();
-        _empty.IsVisible = projects.Count == 0;
-        foreach (var p in projects) _cards.Children.Add(Card(p));
+        foreach (var p in list) _cards.Children.Add(Card(p));
+        _count.Text = _projects.Count == 0 ? "" : list.Count == _projects.Count ? $"{_projects.Count}" : $"{list.Count} of {_projects.Count}";
+        _emptyState.IsVisible = _projects.Count == 0;
+        _scroll.IsVisible = _projects.Count > 0;
+        _noMatch.IsVisible = _projects.Count > 0 && list.Count == 0;
+        _search.IsVisible = _sort.IsVisible = _projects.Count > 0;
+        Layout();
+    }
+
+    /// <summary>Cards are at least 220 wide and share the row: 2 columns at the smallest window, up to 5 on a big screen.</summary>
+    private void Layout()
+    {
+        var width = _scroll.Bounds.Width - 4;
+        if (width <= 0) return;
+        const double gap = 16, min = 220;
+        var columns = Math.Clamp((int)((width + gap) / (min + gap)), 1, 5);
+        var w = Math.Floor((width - gap * (columns - 1)) / columns);
+        foreach (var c in _cards.Children) c.Width = w;
     }
 
     private static string When(DateTimeOffset t)
     {
         var d = t.LocalDateTime; var days = (DateTime.Today - d.Date).Days;
-        return days switch { 0 => $"Today, {d:t}", 1 => $"Yesterday, {d:t}", < 7 and > 0 => $"{d:dddd}", _ => $"{d:d MMM yyyy}" };
+        return days switch { 0 => "Today", 1 => "Yesterday", _ when d.Year == DateTime.Today.Year => $"{d:MMM d}", _ => $"{d:MMM d, yyyy}" };
     }
+    private static string Length(TimeSpan d) => d.TotalHours >= 1 ? d.ToString(@"h\:mm\:ss") : d.ToString(@"m\:ss");
 
     private Control Card(RecordingProject p)
     {
-        const double w = 246; var ready = p.State == ProjectState.Ready;
+        var ready = p.State == ProjectState.Ready;
         var image = new Image { Stretch = Stretch.UniformToFill };
-        var picture = new Border { Height = w * 9 / 16, CornerRadius = new CornerRadius(8), ClipToBounds = true, Background = Ui.Stage, Child = image };
-        var length = new Border { Background = new SolidColorBrush(Colors.Black, 0.72), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2), Margin = new Thickness(7), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
-            Child = new TextBlock { Text = (Timeline.OutputDuration(p) is var d && d.TotalHours >= 1 ? d.ToString(@"h\:mm\:ss") : d.ToString(@"m\:ss")), FontSize = 12, Foreground = Brushes.White }, IsVisible = p.Duration > TimeSpan.Zero };
+        var picture = new Border { CornerRadius = new CornerRadius(7), ClipToBounds = true, Background = AppTheme.Sunken, Child = image };
+        var length = new Border { Classes = { "badge" }, Margin = new Thickness(7), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Child = new TextBlock { Text = Length(Timeline.OutputDuration(p)), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, FontFeatures = Ui.Digits }, IsVisible = p.Duration > TimeSpan.Zero };
+        var frame = new Panel { Children = { picture, length } };
         var title = new TextBlock { Text = p.Title, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-        var about = new TextBlock { Text = ready ? (p.Client is { Length: > 0 } c ? $"{When(p.CreatedAt)}, {c}" : When(p.CreatedAt)) : "Could not be recovered", FontSize = 13, Foreground = Ui.Dim, TextTrimming = TextTrimming.CharacterEllipsis };
-        var more = new Button { Content = Ui.Icon(Icons.More, 18) }.Quiet(); more.Classes.Add("small"); Avalonia.Automation.AutomationProperties.SetName(more, "More for " + p.Title);
-        Ui.Menu(more, Ui.Item(Icons.Copy, "Duplicate", async () => { await _main.Store.DuplicateAsync(p); await RefreshAsync(); }), Ui.Item(Icons.Trash, "Delete…", async () =>
-        {
-            if (!await Dialogs.Confirm(this, "Delete this recording?", $"“{p.Title}” and its video will be permanently deleted.", "Delete")) return;
-            _main.Store.Delete(p.Id); await RefreshAsync(); _main.Toast("Recording deleted");
-        }));
+        var about = new TextBlock { Text = ready ? string.Join(", ", new[] { p.Client?.Trim(), When(p.CreatedAt) }.Where(x => !string.IsNullOrEmpty(x))) : "Couldn’t be recovered", FontSize = 12, Foreground = Ui.Faint, TextTrimming = TextTrimming.CharacterEllipsis };
+        var more = new Button { Classes = { "ghost", "icon", "small" }, Content = Ui.Icon(Icons.More, 18), VerticalAlignment = VerticalAlignment.Center };
+        Avalonia.Automation.AutomationProperties.SetName(more, "More for " + p.Title);
+        ToolTip.SetTip(more, "More");
+        more.Flyout = CardMenu(p);
+        var text = new DockPanel { Margin = new Thickness(4, 10, 0, 2), Children = { more, new StackPanel { Spacing = 2, Children = { title, about } } } };
         DockPanel.SetDock(more, Dock.Right);
-        var text = new DockPanel { Margin = new Thickness(2, 8, 0, 2), Children = { more, new StackPanel { Spacing = 2, Children = { title, about } } } };
-        var card = new Button { Classes = { "card" }, Width = w + 16, Content = new StackPanel { Margin = new Thickness(8), Children = { new Panel { Children = { picture, length } }, text } } };
+        var card = new Button { Classes = { "card" }, ContextFlyout = CardMenu(p), Content = new StackPanel { Margin = new Thickness(8), Children = { frame, text } } };
+        Avalonia.Automation.AutomationProperties.SetName(card, $"{p.Title}, {about.Text}, {(length.Child is TextBlock l ? l.Text : "")}");
+        card.SizeChanged += (_, _) => picture.Height = Math.Max(60, (card.Bounds.Width - 16) * 9 / 16);
         card.Click += async (_, _) => { if (ready) await Ui.Guard(card, () => _main.OpenProjectAsync(p)); };
+        card.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.F2) { e.Handled = true; await RenameAsync(p); }
+            else if (e.Key == Key.Delete) { e.Handled = true; await TrashAsync(p); }
+        };
         if (ready) _ = LoadPictureAsync(p, image);
         return card;
+    }
+
+    private MenuFlyout CardMenu(RecordingProject p)
+    {
+        var trash = Ui.Item(Icons.Trash, "Move to Trash", () => TrashAsync(p), "Delete"); trash.Classes.Add("danger");
+        var f = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        f.Items.Add(Ui.Item(Icons.Pencil, "Rename", () => RenameAsync(p), "F2"));
+        f.Items.Add(Ui.Item(Icons.Copy, "Duplicate", async () => { await _main.Store.DuplicateAsync(p); await RefreshAsync(); }, "Ctrl+D"));
+        f.Items.Add(Ui.Item(Icons.Package, "Export project…", () => ExportPackageAsync(p), "Ctrl+E"));
+        f.Items.Add(new Separator());
+        f.Items.Add(trash);
+        return f;
+    }
+
+    private async Task RenameAsync(RecordingProject p)
+    {
+        if (await Dialogs.Ask(this, "Rename recording", "Name", p.Title, "Rename") is not { } name || name == p.Title) return;
+        await _main.Store.SaveAsync(p with { Title = name });
+        await RefreshAsync();
+    }
+
+    /// <summary>Moving to the Trash needs no confirm, because it can be undone.</summary>
+    private async Task TrashAsync(RecordingProject p)
+    {
+        _main.Store.MoveToTrash(p.Id);
+        await RefreshAsync();
+        _main.Toast($"“{p.Title}” moved to Trash", "Undo", async () => { _main.Store.Restore(p.Id); await RefreshAsync(); });
+    }
+
+    private async Task ExportPackageAsync(RecordingProject p)
+    {
+        var file = await TopLevel.GetTopLevel(this)!.StorageProvider.SaveFilePickerAsync(new() { Title = "Export project", SuggestedFileName = p.Title + ".showflow", DefaultExtension = "showflow", FileTypeChoices = [new("Showflow project") { Patterns = ["*.showflow"] }] });
+        if (file?.TryGetLocalPath() is not { } path) return;
+        await _main.Store.ExportPackageAsync(p, path);
+        _main.Toast("Project exported. Open it in Showflow on another computer to carry on.");
+    }
+
+    private Control EmptyState()
+    {
+        var tile = new Border { Width = 108, Height = 72, CornerRadius = new CornerRadius(12), Background = AppTheme.Surface2, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1),
+            Child = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), BorderBrush = AppTheme.Text, BorderThickness = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                Child = new Avalonia.Controls.Shapes.Ellipse { Width = 10, Height = 10, Fill = AppTheme.Record } } };
+        var back = new Border { Width = 96, Height = 64, CornerRadius = new CornerRadius(12), Background = AppTheme.Surface1, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(1), RenderTransform = new RotateTransform(-6), Margin = new Thickness(-30, 12, 0, 0) };
+        var import = Ui.Button("Import a video", ImportVideoAsync);
+        var text = Ui.Text("Press Start recording when you’re ready, or bring in a video you already have.", 13, color: Ui.Dim);
+        text.TextAlignment = TextAlignment.Center; text.MaxWidth = 340;
+        var head = new TextBlock { Text = "No recordings yet", FontSize = 18, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Center };
+        import.HorizontalAlignment = HorizontalAlignment.Center;
+        return new StackPanel { Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 80),
+            Children = { new Panel { Height = 96, Children = { back, tile } }, head, text, import } };
     }
 
     private async Task LoadPictureAsync(RecordingProject p, Image image)
@@ -214,17 +438,83 @@ internal sealed class HomeView : UserControl
     }
 }
 
-/// <summary>Corner marks like those in a camera's viewfinder.</summary>
-internal sealed class Viewfinder : Control
+/// <summary>A command for a key binding.</summary>
+internal sealed class Command(Action run) : System.Windows.Input.ICommand
 {
-    public Viewfinder() => IsHitTestVisible = false;
-    public override void Render(DrawingContext c)
+    public event EventHandler? CanExecuteChanged { add { } remove { } }
+    public bool CanExecute(object? parameter) => true;
+    public void Execute(object? parameter) => run();
+}
+
+/// <summary>
+/// A row in the record panel that shows a choice and opens a menu to change it: an icon, a small caption, the
+/// current value and a chevron (device rows), or caption on the left and value on the right (option rows).
+/// </summary>
+internal sealed class RowPicker<T> : UserControl where T : notnull
+{
+    private readonly Func<T, string> _name;
+    private readonly Button _button = new() { Classes = { "row" } };
+    private readonly TextBlock _caption = new() { FontSize = 12 }, _value = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ContentControl _icon = new() { Width = 18, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+    private IReadOnlyList<T> _items = [];
+    private T? _selected;
+    public event Action<T>? Changed;
+
+    public RowPicker(string? icon, string caption, Func<T, string> name)
     {
-        var pen = new Pen(new SolidColorBrush(Color.Parse("#F3F2EF"), 0.3), 2, lineCap: PenLineCap.Round); const double n = 26;
-        double w = Bounds.Width, h = Bounds.Height;
-        foreach (var (x, y, dx, dy) in new[] { (1d, 1d, 1, 1), (w - 1, 1d, -1, 1), (1d, h - 1, 1, -1), (w - 1, h - 1, -1, -1) })
+        _name = name; Icon = icon; Caption = caption;
+        _caption.Foreground = AppTheme.Text3;
+        var chevron = Ui.Icon(Icons.Down, 14, AppTheme.Text3); chevron.Margin = new Thickness(8, 0, 0, 0);
+        var grid = new DockPanel { Children = { _icon, chevron, new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 1, Children = { _caption, _value } } } };
+        DockPanel.SetDock(_icon, Dock.Left); DockPanel.SetDock(chevron, Dock.Right);
+        _button.Content = grid;
+        _button.Flyout = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        _button.Click += (_, _) => Fill();
+        Content = _button;
+        Show();
+    }
+
+    public string? Icon { set { _icon.Content = value is null ? null : Ui.Icon(value, 18, AppTheme.Text2); _icon.IsVisible = value is not null; } }
+    public string Caption { set { _caption.Text = value; Avalonia.Automation.AutomationProperties.SetName(_button, value); } }
+    public string Empty { get; set; } = "None";
+    public bool Tall { set => _button.Classes.Set("tall", value); }
+    /// <summary>Caption on the left, value on the right, for short option rows.</summary>
+    public bool Inline
+    {
+        set
         {
-            c.DrawLine(pen, new(x, y), new(x + n * dx, y)); c.DrawLine(pen, new(x, y), new(x, y + n * dy));
+            if (!value) return;
+            var chevron = Ui.Icon(Icons.Down, 14, AppTheme.Text3); chevron.Margin = new Thickness(8, 0, 0, 0);
+            _caption.FontSize = 14; _caption.Foreground = AppTheme.Text2; _caption.VerticalAlignment = VerticalAlignment.Center;
+            _value.FontWeight = FontWeight.SemiBold; _value.VerticalAlignment = VerticalAlignment.Center;
+            ((Panel)_caption.Parent!).Children.Remove(_caption); ((Panel)_value.Parent!).Children.Remove(_value);
+            var d = new DockPanel { Children = { chevron, _value, _caption } };
+            DockPanel.SetDock(chevron, Dock.Right); DockPanel.SetDock(_value, Dock.Right);
+            _button.Content = d;
+        }
+    }
+    public bool Dimmed { set => _value.Opacity = _caption.Opacity = value ? 0.45 : 1; }
+
+    public IReadOnlyList<T> Items { get => _items; set { _items = value; Show(); } }
+    public T? Selected { get => _selected; set { _selected = value; Show(); } }
+
+    private void Show()
+    {
+        _value.Text = _selected is null ? Empty : _name(_selected);
+        _button.IsEnabled = _items.Count > 0;
+        ToolTip.SetTip(_button, _value.Text);
+    }
+
+    private void Fill()
+    {
+        var f = (MenuFlyout)_button.Flyout!;
+        f.Items.Clear();
+        foreach (var item in _items)
+        {
+            var it = item;
+            var m = new MenuItem { Header = _name(item), Icon = Equals(item, _selected) ? Ui.Icon(Icons.Check, 16) : null };
+            m.Click += (_, _) => { _selected = it; Show(); Changed?.Invoke(it); };
+            f.Items.Add(m);
         }
     }
 }

@@ -28,7 +28,7 @@ jobs:
           for dll in whisper ggml-whisper ggml-base-whisper ggml-cpu-whisper; do
             gzip -9 -c "$(cygpath -u "$USERPROFILE")/.nuget/packages/whisper.net.runtime/1.9.1/build/win-x64/$dll.dll" > bundled/$dll.dll.gz
           done
-          dotnet publish src/Showflow.App -c Release -r win-x64 --self-contained true -o dist \
+          dotnet publish src/Showflow.App -c Release -r win-x64 --self-contained true -p:InformationalVersion=poc-${{ github.run_number }} -o dist \
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
             -p:DebugType=None "-p:BundledTools=$(cygpath -m "$PWD/bundled")"
           mkdir out && cp dist/Showflow.App.exe out/Showflow.exe
@@ -70,7 +70,7 @@ jobs:
       - run: dotnet test tests/Showflow.Tests -c Release
       - name: Package
         run: |
-          dotnet publish src/Showflow.App -c Release -r linux-x64 --self-contained true -p:DebugType=None -o AppDir/usr/bin
+          dotnet publish src/Showflow.App -c Release -r linux-x64 --self-contained true -p:DebugType=None -p:InformationalVersion=poc-${{ github.run_number }} -o AppDir/usr/bin
           find AppDir/usr/bin/runtimes -mindepth 1 -maxdepth 1 ! -name linux-x64 -exec rm -rf {} +
           packaging/fetch-ffmpeg.sh linux AppDir/usr/bin
           native/linux/build.sh "$PWD/AppDir/usr/bin/showflow-capture"

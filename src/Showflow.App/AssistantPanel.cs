@@ -19,6 +19,9 @@ internal sealed class AssistantPanel : UserControl
     private List<string> _models = [];
     private bool _checking;
     public event Action? Changed;
+    private readonly TextBlock _heading = Ui.Text("AI helper", 17, true);
+    /// <summary>In Settings the page already has a heading.</summary>
+    public bool Embedded { set => _heading.IsVisible = !value; }
 
     public AssistantPanel()
     {
@@ -32,7 +35,7 @@ internal sealed class AssistantPanel : UserControl
         _off.Click += (_, _) => { AppSettings.Change(s => s with { AssistantModel = null }); _models = []; Show(); };
         var about = Ui.Text("Optional. Names your videos, adds chapters and writes summaries using Ollama on your own computer or server. Only the transcript's words are sent to it, never the video or sound.", 13, color: Ui.Dim);
         about.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
-        Content = Dialogs.Spaced(Ui.Text("AI helper", 17, true), about, Ui.Labeled("Ollama server", line), _status, _rows, _off);
+        Content = Dialogs.Spaced(_heading, about, Ui.Labeled("Ollama server", line), _status, _rows, _off);
         Show();
         AttachedToVisualTree += async (_, _) => { if (Ready && _models.Count == 0 && !_checking) await QuietCheckAsync(); };
     }
@@ -92,8 +95,8 @@ internal sealed class AssistantPanel : UserControl
         mark.VerticalAlignment = VerticalAlignment.Center; mark.Margin = new Thickness(0, 0, 12, 0);
         var inside = new DockPanel(); DockPanel.SetDock(mark, Dock.Left);
         inside.Children.Add(mark); inside.Children.Add(Ui.Text(Short(model), 14, true));
-        var pick = new Button { Classes = { "card" }, Content = new Border { Padding = new Thickness(10, 8), Child = inside }, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
-        if (selected) pick.Background = Ui.Raised;
+        var pick = new Button { Classes = { "card" }, HorizontalAlignment = HorizontalAlignment.Stretch, Content = new Border { Padding = new Thickness(10, 8), Child = inside }, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
+        pick.Classes.Set("on", selected);
         pick.Click += (_, _) => { AppSettings.Change(s => s with { AssistantModel = model }); Show(); };
         return pick;
     }
