@@ -14,6 +14,8 @@ public sealed record RecordingProject
     public Guid Id { get; init; } = Guid.NewGuid();
     public string Title { get; init; } = "Untitled recording";
     public string? Client { get; init; }
+    /// <summary>A few sentences about the video, for a description or the top of the guide.</summary>
+    public string? Summary { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset ModifiedAt { get; init; } = DateTimeOffset.UtcNow;
     public ProjectState State { get; init; } = ProjectState.Ready;
@@ -95,6 +97,8 @@ public sealed record MarkerEvent : EditorEvent
     public MarkerKind Kind { get; init; } = MarkerKind.Chapter;
     /// <summary>Text for the generated step-by-step guide.</summary>
     public string? Notes { get; init; }
+    /// <summary>Added by the assistant, so writing chapters again replaces it.</summary>
+    public bool Suggested { get; init; }
 }
 public enum MarkerKind { Chapter, Emphasis, Mistake, Screenshot, Privacy }
 

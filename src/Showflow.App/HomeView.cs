@@ -33,10 +33,15 @@ internal sealed class HomeView : UserControl
         var speechButton = new Button { Content = Ui.IconText(Icons.Speech, speech.Summary, down: true), Flyout = new Flyout { Content = speech, Placement = PlacementMode.BottomEdgeAlignedRight } }.Quiet();
         ToolTip.SetTip(speechButton, "Download, choose and delete speech models");
         speech.Changed += () => speechButton.Content = Ui.IconText(Icons.Speech, speech.Summary, down: true);
+        var assistant = new AssistantPanel();
+        var assistantButton = new Button { Content = Ui.IconText(Icons.Bot, AssistantPanel.Summary, down: true), Flyout = new Flyout { Content = assistant, Placement = PlacementMode.BottomEdgeAlignedRight } }.Quiet();
+        ToolTip.SetTip(assistantButton, "Optional AI helper for titles, chapters and summaries, using your own Ollama");
+        assistant.Changed += () => assistantButton.Content = Ui.IconText(Icons.Bot, AssistantPanel.Summary, down: true);
         var name = Ui.Text("Showflow", 20, true);
         var header = new DockPanel { Margin = new Thickness(28, 18, 20, 0) };
-        DockPanel.SetDock(speechButton, Dock.Right);
-        header.Children.Add(speechButton); header.Children.Add(name);
+        var tools = Ui.Row(assistantButton, speechButton); tools.Spacing = 4;
+        DockPanel.SetDock(tools, Dock.Right);
+        header.Children.Add(tools); header.Children.Add(name);
 
         _record = new Button { Classes = { "record" }, Content = new Avalonia.Controls.Shapes.Ellipse { Width = 36, Height = 36, Fill = Ui.OnAccent } };
         Avalonia.Automation.AutomationProperties.SetName(_record, "Start recording");

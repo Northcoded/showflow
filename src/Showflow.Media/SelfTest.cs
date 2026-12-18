@@ -227,6 +227,48 @@ public static class SelfTest
     }
 
     /// <summary>"Showflow --self-test-speech FOLDER SPEECH.wav": downloads the smallest model and transcribes Kennedy's "ask not" sentence.</summary>
+    /// <summary>
+    /// The AI helper against a real Ollama: a made-up walkthrough transcript goes in, and a usable title, summary
+    /// and chapters must come out.
+    /// </summary>
+    public static async Task<int> RunAssistantAsync(string folder, string server, string model)
+    {
+        Directory.CreateDirectory(folder);
+        var log = new StringWriter(); var failures = 0;
+        void Say(string s) { Console.WriteLine(s); log.WriteLine(s); }
+        void Check(bool ok, string what) { Say($"{(ok ? "PASS" : "FAIL")}  {what}"); if (!ok) failures++; }
+        try
+        {
+            string[] said =
+            [
+                "Hi, in this video I'll show you how to create a deal in Zoho CRM.", "First, open Zoho CRM and sign in.", "At the top, click the Deals tab.",
+                "This is the list of all your deals.", "To make a new one, click the Create Deal button on the right.", "Type the deal name, for example Northside Dental renewal.",
+                "Pick the account it belongs to.", "Then fill in the amount, five thousand dollars.", "Set the closing date to the end of the month.",
+                "Choose the stage, I'll pick Qualification.", "Now click Save.", "The deal opens and you can see all its details.",
+                "To move it along, drag it to the next stage on the board.", "You can also add a note here so your team knows what happened.", "That's it, you've created your first deal.",
+            ];
+            var p = new RecordingProject { Title = "Untitled recording", Client = "Northside Dental", Duration = TimeSpan.FromSeconds(said.Length * 8), Width = 1280, Height = 720,
+                Events = said.Select((t, i) => (EditorEvent)new CaptionEvent { Start = TimeSpan.FromSeconds(i * 8), Duration = TimeSpan.FromSeconds(7), Text = t }).ToList() };
+            var ollama = new Ollama(server);
+            var models = await ollama.ModelsAsync();
+            Check(models.Contains(model), $"the server lists {model} ({string.Join(", ", models)})");
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var s = await ollama.SuggestAsync(model, p, new Request());
+            Say($"      answered in {clock.Elapsed.TotalSeconds:0.0} s");
+            Say($"      title: {s.Title}"); Say($"      summary: {s.Summary}");
+            foreach (var c in s.Chapters) Say($"      {TimeText.Format(c.Start)} {c.Title} — {c.Steps}");
+            Check(s.Title is { Length: > 3 }, "it writes a title");
+            Check(s.Summary is { Length: > 20 }, "it writes a summary");
+            Check(s.Chapters.Count >= 2 && s.Chapters[0].Start == TimeSpan.Zero, "it writes chapters, starting at the beginning");
+            var q = Assistant.Apply(p, s);
+            Check(q.Events.Count(e => e is MarkerEvent { Suggested: true }) == s.Chapters.Count && q.Events.OfType<CaptionEvent>().Count() == said.Length, "the chapters become markers and the transcript is untouched");
+        }
+        catch (Exception e) { Say("FAIL  " + e); failures++; }
+        Say(failures == 0 ? "ALL CHECKS PASSED" : $"{failures} CHECKS FAILED");
+        await File.WriteAllTextAsync(Path.Combine(folder, "self-test.log"), log.ToString());
+        return failures == 0 ? 0 : 1;
+    }
+
     public static async Task<int> RunSpeechAsync(string folder, string speech)
     {
         Directory.CreateDirectory(folder);

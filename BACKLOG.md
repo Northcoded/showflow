@@ -31,6 +31,7 @@ Last updated: 17 December 2026.
 - Stopping the share from the desktop's own indicator: is the recording saved and opened?
 - A long recording (30 minutes or more): are sound and picture still together at the end?
 - Windows: is the controls window left out of the recording?
+- The AI helper with qwen3:8b on the box: connect to 192.168.4.25 (Ollama must listen on the network: OLLAMA_HOST=0.0.0.0, port 11434 open). Are the title, chapters and summary good, and how long does it take?
 - Transcribing one of your own recordings with the "Accurate" model: how long does it take, and are product names right?
 
 ## 1. Recording
@@ -102,8 +103,11 @@ Markdown and HTML guide with a screenshot per marker, and your notes or what you
 | Word list for product and client names, with "heard = correct" fixes. The project's client name is added by itself | Tested |
 | Download, choose and delete models on the main screen | Tested by hand; the download itself runs in the release check |
 | Graphics card speed-up | Pending. Runs on the processor |
-| Through Ollama: chapter titles, summaries, tidied guide text | Pending |
-| Finding sensitive information to mask | Pending |
+| AI helper on the main screen: type where your Ollama runs (this computer or another of yours), connect, click a model. Off until set up; no cloud service | Tested by hand against a stand-in server |
+| Title, chapters with guide steps, and a summary from the transcript: from the transcript tab or as part of Polish. Only the words are sent. One undo; your own markers are kept and re-running replaces only its own chapters | Unit tested with a stand-in server; release check runs a real small model (qwen2.5:1.5b) |
+| Summary field in Details, used at the top of the step-by-step guide | Tested |
+| Long transcripts (over about 5,000 words) are shortened to fit; splitting into parts would keep more detail | Pending |
+| Tidying caption wording, finding sensitive information to mask | Pending |
 
 ## 9. Project files
 

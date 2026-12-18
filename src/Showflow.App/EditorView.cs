@@ -64,6 +64,7 @@ internal sealed class EditorView : UserControl
         _details.Classes.Add("tab"); _words.Classes.Add("tab");
         _transcript.Go += t => _ = SeekAsync(t);
         _transcript.TranscribeRequested += () => _ = Ui.Guard(_transcript, TranscribeAsync);
+        _transcript.AssistRequested += () => _ = Ui.Guard(_transcript, WriteWithAssistantAsync);
         _transcript.RetakeRequested += id => _ = Ui.Guard(_transcript, () => RetakeAsync(id));
         Content = Build(p);
         ShowSide(Captions.Of(p).Any());
@@ -212,7 +213,9 @@ internal sealed class EditorView : UserControl
         var sound = Offer("Improve the sound", voice is null ? "This recording has no sound." : "Less background noise, steadier loudness.", voice is not null, true);
         var zooms = Offer("Zoom in on clicks", clicks ? "Follows what you clicked on." : "No clicks were noted in this recording.", clicks, true);
         var words = Offer("Write a transcript", voice is null ? "This recording has no sound." : captioned ? "Already done. Tick to do it again." : model.IsHere ? "For captions, guides and cutting by words." : $"Downloads a {model.Megabytes} MB speech model first, once.", voice is not null, !captioned);
-        if (!await Choose("Polish this video", "Polish", pauses, sound, zooms, words, Ui.Text("Your original recording is never changed, and one undo brings everything back.", 13, color: Ui.Dim))) return;
+        var ai = Offer("Name it, add chapters and a summary", voice is null ? "This recording has no sound." : AssistantPanel.Ready ? $"Written from the transcript by {AppSettings.Current.AssistantModel} on your Ollama." : "Turn on the AI helper on the main screen to use this.",
+            voice is not null && AssistantPanel.Ready, p.Title == new RecordingProject().Title || !p.Events.OfType<MarkerEvent>().Any());
+        if (!await Choose("Polish this video", "Polish", pauses, sound, zooms, words, ai, Ui.Text("Your original recording is never changed, and one undo brings everything back.", 13, color: Ui.Dim))) return;
         List<CaptionEvent>? found = null;
         if (words.IsChecked == true)
         {
@@ -231,11 +234,67 @@ internal sealed class EditorView : UserControl
         }
         if (sound.IsChecked == true && voice is not null) { q = q with { AudioTracks = q.AudioTracks.Select(t => t == voice ? t with { ReduceNoise = true, Normalize = true } : t).ToList() }; done.Add("improved the sound"); }
         if (zooms.IsChecked == true) { q = Camera.AddAutomaticZooms(q); if (q.Events.Any(e => e is ZoomEvent { Automatic: true })) done.Add("added zooms"); }
+        string? aiProblem = null;
+        if (ai.IsChecked == true && Captions.Of(q).Any())
+        {
+            try { if (await SuggestAsync(q, new Request()) is { } s) { var before = q; q = Assistant.Apply(q, s); done.Add(Wrote(before, q)); } }
+            catch (MediaException e) { aiProblem = e.Message; }
+        }
+        if (aiProblem is not null && done.Count == 0) { Toast(aiProblem); return; }
         if (done.Count == 0) { Toast("Nothing needed tidying."); return; }
         _edit.Apply(q);
         if (found is { Count: > 0 }) ShowSide(true);
         var list = done.Count == 1 ? done[0] : string.Join(", ", done.SkipLast(1)) + " and " + done[^1];
         ToastUndo(char.ToUpper(list[0]) + list[1..] + ".");
+        if (aiProblem is not null) await Dialogs.Message(this, "The AI helper didn't write anything", aiProblem);
+    }
+
+    /// <summary>Asks the user's own Ollama for suggestions, with a progress window. Null when cancelled.</summary>
+    private async Task<Suggestions?> SuggestAsync(RecordingProject p, Request want)
+    {
+        if (AssistantPanel.Server is not { } server) throw new MediaException("Turn on the AI helper on the main screen first: it needs an Ollama server of yours.");
+        Suggestions? result = null;
+        try { await Dialogs.Progress(this, $"Writing with {AppSettings.Current.AssistantModel}", async (progress, ct) => result = await server.SuggestAsync(AppSettings.Current.AssistantModel!, p, want, progress, ct)); }
+        catch (OperationCanceledException) { return null; }
+        return result;
+    }
+
+    /// <summary>Says what actually changed, which can be less than was suggested.</summary>
+    private static string Wrote(RecordingProject before, RecordingProject after)
+    {
+        var parts = new List<string>();
+        if (after.Title != before.Title) parts.Add("named it");
+        var chapters = after.Events.Count(e => e is MarkerEvent { Suggested: true });
+        if (chapters > 0) parts.Add($"added {chapters} chapter{(chapters == 1 ? "" : "s")}");
+        else if (before.Events.Any(e => e is MarkerEvent { Suggested: true })) parts.Add("removed its earlier chapters");
+        if (after.Summary != before.Summary) parts.Add("wrote a summary");
+        if (parts.Count == 0) return "kept everything as it was: your own markers already cover those chapters";
+        return parts.Count == 1 ? parts[0] : string.Join(", ", parts.SkipLast(1)) + " and " + parts[^1];
+    }
+
+    /// <summary>Title, chapters and summary on their own, from the transcript tab.</summary>
+    private async Task WriteWithAssistantAsync()
+    {
+        await _player.PauseAsync();
+        if (!AssistantPanel.Ready)
+        {
+            await Dialogs.Message(this, "Turn on the AI helper", "On the main screen, open AI helper, type where your Ollama runs and pick a model. Only the transcript's words are sent to it.");
+            return;
+        }
+        var p = _edit.Current;
+        var title = Ui.Check("A title", p.Title == new RecordingProject().Title);
+        var chapters = Ui.Check(p.Events.Any(e => e is MarkerEvent { Suggested: true }) ? "Chapters (replaces the ones it wrote before)" : "Chapters, with steps for the guide", true);
+        var summary = Ui.Check("A summary", string.IsNullOrWhiteSpace(p.Summary));
+        if (!await Choose("Write with AI", "Write", Ui.Text($"{AppSettings.Current.AssistantModel} on your Ollama reads the transcript and suggests:", 13, color: Ui.Dim), title, chapters, summary,
+            Ui.Text("Your own markers are kept, and one undo takes it all back.", 13, color: Ui.Dim))) return;
+        var want = new Request(title.IsChecked == true, summary.IsChecked == true, chapters.IsChecked == true);
+        if (!want.Any) return;
+        if (await SuggestAsync(p, want) is not { } s) return;
+        var before = _edit.Current; var after = Assistant.Apply(before, s);
+        var wrote = Wrote(before, after);
+        if (after != before) _edit.Apply(after); else { Toast(char.ToUpper(wrote[0]) + wrote[1..] + "."); return; }
+        ToastUndo(char.ToUpper(wrote[0]) + wrote[1..] + ".");
+        if (s.Summary is not null && _video.Selected is null) ShowSide(false);
     }
 
     private async Task TranscribeAsync()
@@ -562,6 +621,9 @@ internal sealed class EditorView : UserControl
             items.Add(new Expander { Header = "Sound is early or late", HorizontalAlignment = HorizontalAlignment.Stretch, IsExpanded = t.OffsetMilliseconds != 0,
                 Content = Ui.Slider("Move it by", t.OffsetMilliseconds, -500, 500, v => $"{v:+0;-0;0} ms", v => ChangeTrack(k, x => x with { OffsetMilliseconds = (int)v }, "offset")) });
         }
+        var about = Ui.Field(p.Summary ?? "", t => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Summary = string.IsNullOrWhiteSpace(t) ? null : t.Trim() }, "summary"); } finally { _fromInspector = false; } return true; });
+        about.AcceptsReturn = true; about.TextWrapping = TextWrapping.Wrap; about.MinHeight = 70; about.Watermark = "A few sentences about the video. Goes at the top of the guide.";
+        items.Add(Ui.Labeled("Summary", about));
         items.Add(Ui.Labeled("Client name, used in lists and transcripts", Ui.Field(p.Client ?? "", s => { _fromInspector = true; try { _edit.Apply(_edit.Current with { Client = s.Trim() }); } finally { _fromInspector = false; } return true; })));
     }
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;

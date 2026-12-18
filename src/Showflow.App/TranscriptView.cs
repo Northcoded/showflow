@@ -17,6 +17,8 @@ internal sealed class TranscriptView : UserControl
     private int _current = -1;
     public event Action<TimeSpan>? Go;
     public event Action? TranscribeRequested;
+    public event Action? AssistRequested;
+    private readonly Button _assist;
     public event Action<Guid>? RetakeRequested;
 
     public TranscriptView(EditHistory edit)
@@ -26,7 +28,12 @@ internal sealed class TranscriptView : UserControl
             Ui.Button("Write a transcript…", () => TranscribeRequested?.Invoke()).With(Icons.Speech));
         _list.ItemTemplate = new FuncDataTemplate<Row>((r, _) => r is null ? new Panel() : Build(r));
         _list.Styles.Add(new Avalonia.Styling.Style(x => Avalonia.Styling.Selectors.OfType<ListBoxItem>(x)) { Setters = { new Avalonia.Styling.Setter(PaddingProperty, new Thickness(4, 4)) } });
-        Content = new Panel { Children = { _list, _empty } };
+        _assist = new Button { Content = Ui.IconText(Icons.Bot, "Title, chapters and summary…"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6) }.Quiet();
+        ToolTip.SetTip(_assist, "Your AI helper reads the transcript and suggests them");
+        _assist.Click += (_, _) => AssistRequested?.Invoke();
+        var top = new DockPanel(); DockPanel.SetDock(_assist, Dock.Top);
+        top.Children.Add(_assist); top.Children.Add(new Panel { Children = { _list, _empty } });
+        Content = top;
     }
 
     /// <summary>Rebuilds the list only when its lines changed, so that typing in one is never interrupted.</summary>
@@ -35,7 +42,7 @@ internal sealed class TranscriptView : UserControl
         var p = _edit.Current;
         var rows = Captions.Of(p).Select(c => new Row(c.Id, c.Start, c.End, Timeline.IsRemoved(p, c.Start + c.Duration / 2),
             p.Events.OfType<VoiceoverEvent>().Any(v => c.Start + c.Duration / 2 is var mid && v.IsActiveAt(mid)))).ToList();
-        _empty.IsVisible = rows.Count == 0; _list.IsVisible = rows.Count > 0;
+        _empty.IsVisible = rows.Count == 0; _list.IsVisible = _assist.IsVisible = rows.Count > 0;
         if (rows.SequenceEqual(_rows)) return;
         _rows = rows; _list.ItemsSource = rows;
     }

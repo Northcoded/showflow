@@ -15,6 +15,9 @@ public sealed record AppSettings
     public bool HighQuality { get; init; }
     public bool HidePointer { get; init; }
     public bool SeenEditorTip { get; init; }
+    /// <summary>The Ollama server the user chose, like http://localhost:11434. Null means the assistant is off.</summary>
+    public string? AssistantServer { get; init; }
+    public string? AssistantModel { get; init; }
 
     private static string Location => Environment.GetEnvironmentVariable("SHOWFLOW_SETTINGS") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create), "Showflow", "settings.json");

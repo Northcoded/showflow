@@ -13,10 +13,10 @@ public static class GuideWriter
         var steps = p.Events.OfType<MarkerEvent>().Where(m => m.Kind is MarkerKind.Chapter or MarkerKind.Screenshot && !Timeline.IsRemoved(p, m.Start)).OrderBy(m => m.Start).ToList();
         if (steps.Count == 0) throw new MediaException("Add chapter markers first: each marker becomes one step of the guide.");
         Directory.CreateDirectory(Path.Combine(folder, "images"));
-        var md = new StringBuilder($"# {p.Title}\n\n");
+        var md = new StringBuilder($"# {p.Title}\n\n{(p.Summary is { Length: > 0 } ? p.Summary + "\n\n" : "")}");
         var html = new StringBuilder($"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{E(p.Title)}</title>" +
             "<style>body{font:16px/1.55 system-ui,sans-serif;max-width:860px;margin:40px auto;padding:0 20px;color:#1c1d23}img{max-width:100%;border:1px solid #ccc;border-radius:6px}h2{margin-top:2em}@media print{h2{break-after:avoid}img{break-inside:avoid}}</style>" +
-            $"<h1>{E(p.Title)}</h1>");
+            $"<h1>{E(p.Title)}</h1>{(p.Summary is { Length: > 0 } ? $"<p>{E(p.Summary)}</p>" : "")}");
         for (var i = 0; i < steps.Count; i++)
         {
             var m = steps[i];

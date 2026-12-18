@@ -6,7 +6,7 @@ names = dict(Back="chevron-left", Play="play", Pause="pause", StepBack="step-bac
     Select="mouse-pointer-2", Split="square-split-horizontal", Cut="scissors", Marker="bookmark", Polish="sparkles", Share="share", Video="film", Guide="list-ordered",
     Picture="image", Package="package", Monitor="monitor", Window="app-window", Mic="mic", Speaker="volume-2", Settings="sliders-horizontal", Import="folder-open",
     Trash="trash-2", Copy="copy", More="ellipsis", Down="chevron-down", Plus="plus", Minus="minus", Stop="square", Speech="audio-lines", Check="check",
-    Download="download", Refresh="refresh-cw", Captions="captions", Restore="rotate-ccw", Record="circle", Blur="droplet", Mask="rectangle-horizontal", Pixelate="grid-3x3", Close="x")
+    Download="download", Refresh="refresh-cw", Captions="captions", Restore="rotate-ccw", Record="circle", Blur="droplet", Mask="rectangle-horizontal", Pixelate="grid-3x3", Close="x", Bot="bot")
 def f(v): return ("%.3f" % float(v)).rstrip("0").rstrip(".")
 def path(e):
     g = lambda k, d=0: float(e.get(k, d)); t = e.tag.split("}")[-1]
