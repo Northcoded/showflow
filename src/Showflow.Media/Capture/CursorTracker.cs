@@ -10,8 +10,10 @@ namespace Showflow.Media.Capture;
 /// Besides the position it notes which pointer was showing: the standard ones by name, so they can be redrawn as
 /// shapes, and a picture of anything else.
 /// </summary>
-internal sealed class CursorTracker(CaptureSource source, Func<TimeSpan?> clock, bool shortcuts = false) : IDisposable
+internal sealed class CursorTracker(CaptureSource source, Func<TimeSpan?> clock, bool shortcuts = false, AreaRect? area = null) : IDisposable
 {
+    /// <summary>Positions on the whole screen as positions in the recorded area, when only part of it is recorded.</summary>
+    private (double X, double Y) InArea(double x, double y) => area is null ? (x, y) : area.Inside(x, y);
     /// <summary>Keyboard shortcuts, only when asked for (see <see cref="Shortcuts"/>).</summary>
     public List<KeyEvent> Keys { get; } = [];
     private readonly ShortcutReader? _shortcuts = shortcuts && ShortcutReader.Supported ? new() : null;
@@ -46,7 +48,7 @@ internal sealed class CursorTracker(CaptureSource source, Func<TimeSpan?> clock,
             if (_shortcuts?.Read(display) is { } combo && clock() is { } kt)
                 lock (Samples) Keys.Add(new KeyEvent { Start = kt, Keys = combo });
             if (Read(display) is not var (px, py, buttons, x, y, w, h) || clock() is not { } t) continue;
-            double nx = (px - x) / (double)w, ny = (py - y) / (double)h;
+            var (nx, ny) = InArea((px - x) / (double)w, (py - y) / (double)h);
             var inside = nx is >= 0 and <= 1 && ny is >= 0 and <= 1;
             var shape = SafeShape(display);
             lock (Samples)
@@ -67,7 +69,9 @@ internal sealed class CursorTracker(CaptureSource source, Func<TimeSpan?> clock,
         if (clock() is not { } t || width <= 0 || height <= 0) return;
         lock (Samples)
         {
-            var s = new CursorSample(t.TotalSeconds, visible ? x / (double)width : Samples.LastOrDefault().X, visible ? y / (double)height : Samples.LastOrDefault().Y, visible ? shape : -1);
+            var (ax, ay) = InArea(x / (double)width, y / (double)height);
+            visible &= ax is >= 0 and <= 1 && ay is >= 0 and <= 1; // outside the recorded area
+            var s = new CursorSample(t.TotalSeconds, visible ? ax : Samples.LastOrDefault().X, visible ? ay : Samples.LastOrDefault().Y, visible ? shape : -1);
             if (Samples.Count == 0 || Samples[^1] with { T = s.T } != s) Samples.Add(s);
         }
     }

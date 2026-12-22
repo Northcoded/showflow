@@ -35,6 +35,11 @@ public sealed record AppSettings
     public int Countdown { get; init; } = 3;
     /// <summary>"Screen", "Window" or "Region".</summary>
     public string CaptureKind { get; init; } = "Screen";
+    /// <summary>The last region drawn, as fractions of its screen; width 0 when none yet.</summary>
+    public double AreaX { get; init; }
+    public double AreaY { get; init; }
+    public double AreaWidth { get; init; }
+    public double AreaHeight { get; init; }
     /// <summary>Recordings list: newest, oldest, name or longest.</summary>
     public string SortBy { get; init; } = "newest";
     public bool SkipWaylandTip { get; init; }

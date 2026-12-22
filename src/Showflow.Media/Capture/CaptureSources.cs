@@ -11,6 +11,25 @@ public sealed record CaptureSource(SourceKind Kind, string Name, long Handle = 0
     public bool ChosenByDesktop => Handle == 0 && Width == 0;
     public override string ToString() => Name;
 }
+/// <summary>
+/// Part of a screen, as fractions of it (0–1), so it means the same whatever the screen's scaling or the size the
+/// desktop shares it at. <see cref="In"/> gives it in a picture's pixels, with an even width and height as video needs.
+/// </summary>
+public sealed record AreaRect(double X, double Y, double Width, double Height)
+{
+    public (int X, int Y, int Width, int Height) In(int width, int height)
+    {
+        int x = Math.Clamp((int)Math.Round(X * width), 0, width - 2), y = Math.Clamp((int)Math.Round(Y * height), 0, height - 2);
+        int w = Math.Clamp((int)Math.Round(Width * width), 2, width - x) & ~1, h = Math.Clamp((int)Math.Round(Height * height), 2, height - y) & ~1;
+        return (x, y, Math.Max(2, w), Math.Max(2, h));
+    }
+
+    /// <summary>A point on the whole screen (0–1) as a point in this area (0–1; outside it when beyond 0–1).</summary>
+    public (double X, double Y) Inside(double x, double y) => ((x - X) / Width, (y - Y) / Height);
+
+    public bool IsWhole => X <= 0.0005 && Y <= 0.0005 && Width >= 0.999 && Height >= 0.999;
+}
+
 public sealed record AudioDevice(string Id, string Name, bool IsDefault, bool IsSystemAudio)
 {
     public override string ToString() => Name;

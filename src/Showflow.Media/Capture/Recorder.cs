@@ -16,6 +16,8 @@ public sealed record RecordingOptions(CaptureSource Source)
     public PointerMode Pointer { get; init; } = PointerMode.Redrawn;
     /// <summary>Note keyboard shortcuts (only ones with Ctrl, Alt or Win/Super) to show as key badges.</summary>
     public bool Shortcuts { get; init; }
+    /// <summary>Only this part of the screen, when recording a region.</summary>
+    public AreaRect? Area { get; init; }
 }
 /// <summary>
 /// Redrawn: left out of the picture and drawn by Showflow, sharp at any zoom and changeable later.
@@ -82,7 +84,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             CheckDisk();
             if (FreeBytes < StopBelow) throw new MediaException("There is less than 500 MB free where recordings are saved.");
             _lock = new FileStream(LockPath(store, _project.Id), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-            _cursor = new CursorTracker(options.Source, () => State == RecorderState.Recording ? Elapsed : null, options.Shortcuts);
+            _cursor = new CursorTracker(options.Source, () => State == RecorderState.Recording ? Elapsed : null, options.Shortcuts, Region);
             // On Wayland, whether the desktop can send the pointer separately is only known once it answers.
             _redraw = options.Pointer == PointerMode.Redrawn && (CursorTracker.CanRedraw || CaptureSources.IsWayland && TestSource is null);
             await StartPartAsync(ct);
@@ -95,6 +97,9 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         }
         finally { _gate.Release(); }
     }
+
+    /// <summary>The part of a screen being recorded; null for a whole screen or a window.</summary>
+    private AreaRect? Region => _options.Source.Kind == SourceKind.Monitor && _options.Area is { IsWhole: false } a ? a : null;
 
     private static string LockPath(LocalProjectStore store, Guid id) => Path.Combine(store.FolderOf(id), "recording.lock");
 
@@ -135,6 +140,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         var (o, s) = (_options, _options.Source);
         var fps = o.FrameRate.ToString();
         var input = new List<string>();
+        var crop = ""; // a region cut from a whole shared screen
         switch (backend)
         {
             case "pipewire":
@@ -158,22 +164,26 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                     }
                 }
                 _token = token;
+                if (Region is { } pr) { var (cx, cy, cw, ch) = pr.In(w, h); crop = $"crop={cw}:{ch}:{cx}:{cy},"; }
                 input.AddRange(["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", $"{w}x{h}", "-framerate", "1000", "-i", _wayland.Fifo]);
                 break;
             case "x11grab":
                 input.AddRange(["-thread_queue_size", "64", "-f", "x11grab", "-framerate", fps, "-draw_mouse", CursorInPicture ? "1" : "0"]);
                 var display = Environment.GetEnvironmentVariable("DISPLAY") ?? throw new MediaException("No display was found to record.");
                 if (s.Kind == SourceKind.Window) input.AddRange(["-window_id", s.Handle.ToString(), "-i", display]);
+                else if (Region is { } xr) { var (ax, ay, aw, ah) = xr.In(s.Width, s.Height); input.AddRange(["-video_size", $"{aw}x{ah}", "-i", $"{display}+{s.X + ax},{s.Y + ay}"]); }
                 else input.AddRange(["-video_size", $"{s.Width}x{s.Height}", "-i", $"{display}+{s.X},{s.Y}"]);
                 break;
             case "gfxcapture":
                 _pump = new FramePump(TestSource ?? $"gfxcapture={(s.Kind == SourceKind.Window ? "hwnd" : "hmonitor")}={s.Handle}:capture_cursor={(CursorInPicture ? 1 : 0)}:max_framerate={fps},hwdownload,format=bgra", o.FrameRate);
                 var (pw, ph) = await _pump.ReadyAsync(ct);
+                if (Region is { } gr) { var (cx, cy, cw, ch) = gr.In(pw, ph); crop = $"crop={cw}:{ch}:{cx}:{cy},"; }
                 input.AddRange(["-use_wallclock_as_timestamps", "1", "-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "bgr0", "-video_size", $"{pw}x{ph}", "-framerate", "1000", "-i", _pump.Url]);
                 break;
             case "gdigrab":
                 input.AddRange(["-thread_queue_size", "64", "-f", "gdigrab", "-framerate", fps, "-draw_mouse", CursorInPicture ? "1" : "0"]);
                 if (s.Kind == SourceKind.Window) input.AddRange(["-i", $"hwnd=0x{s.Handle:x}"]);
+                else if (Region is { } dr) { var (ax, ay, aw, ah) = dr.In(s.Width, s.Height); input.AddRange(["-offset_x", $"{s.X + ax}", "-offset_y", $"{s.Y + ay}", "-video_size", $"{aw}x{ah}", "-i", "desktop"]); }
                 else input.AddRange(["-offset_x", $"{s.X}", "-offset_y", $"{s.Y}", "-video_size", $"{s.Width}x{s.Height}", "-i", "desktop"]);
                 break;
         }
@@ -197,7 +207,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
         var args = new List<string> { "-loglevel", "warning", "-nostats", "-y", "-copyts" };
         args.AddRange(input);
         args.AddRange(["-map", "0:v:0", "-filter:v:0", $"setpts=PTS-{origin}/TB" +
-            $",fps={fps}:start_time=0,{fit}{Exporter.ToYuv},format={(o.HighQuality ? "yuv444p" : "yuv420p")}"]);
+            $",fps={fps}:start_time=0,{crop}{fit}{Exporter.ToYuv},format={(o.HighQuality ? "yuv444p" : "yuv420p")}"]);
         for (var i = 0; i < tracks.Count; i++)
             args.AddRange(["-map", $"{i + 1}:a:0", $"-filter:a:{i}", AudioClock(origin), $"-metadata:s:a:{i}", "title=" + tracks[i].Title]);
         // High quality keeps every pixel's colour (4:4:4): coloured text stays crisp when the camera zooms in.

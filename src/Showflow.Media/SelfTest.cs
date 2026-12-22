@@ -99,6 +99,19 @@ public static class SelfTest
                 store.Delete(q.Id);
             }
 
+            // A region: only that part of the real screen is recorded, at full detail.
+            if (sources.FirstOrDefault(x => x.Kind == SourceKind.Monitor) is { } screen)
+                using (var part = new Recorder(store))
+                {
+                    var area = new AreaRect(0.5, 0.25, 0.4, 0.5);
+                    await part.StartAsync(new RecordingOptions(screen) { Area = area });
+                    await Task.Delay(1500);
+                    var q = await part.StopAsync();
+                    Say($"      region {q.Width}×{q.Height} of {p.Width}×{p.Height} ({part.Backend})");
+                    Check(Math.Abs(q.Width - p.Width * 0.4) <= 2 && Math.Abs(q.Height - p.Height * 0.5) <= 2, "a region records only that part of the screen, at full size");
+                    store.Delete(q.Id);
+                }
+
             // A nearly still screen: one new frame every four seconds must still give a full-length, steady video.
             using (var still = new Recorder(store) { TestSource = "color=c=red:s=641x361:r=1/4,realtime" })
             {

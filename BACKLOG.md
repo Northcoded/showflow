@@ -170,3 +170,9 @@ Client name and duplicating projects: **partial**. Workspaces, presets, branding
 - [ ] Find tab: "Cover" on a found line doesn't follow scrolling yet (the private-details check does).
 - [ ] Text finder: look more often on request; names and addresses (needs a smarter check than patterns).
 - [x] Step labels in the written guide: listed under their chapter, numbered as in the screenshot, which is taken when most of them show. Steps alone make a guide. Tested (GuideStepTests).
+
+## 14. Region, shortcut, microphone level, camera, designed screens (Dec 21)
+
+- [x] Region recording: a third Region tab on home (as designed). Start shows a box-drawing layer on that screen: drag, move, resize, real pixel size, 1920 × 1080 (fills a 1080p video pixel for pixel, so zooms start sharp), 16:9, whole screen; Enter starts, Esc cancels; the last box is remembered. Stored as fractions of the screen, so scaling doesn't matter. X11 and GDI record just the area; Windows Graphics Capture and Wayland share the screen and it's cropped. The pointer is moved into the area. Checked on X11: the self-test records 40 % × 50 % of a 1920 × 1080 screen at 768 × 540, and a dragged 800 × 500 box recorded at 800 × 500.
+- [ ] Region: the red outline round what's recorded for the first 2 seconds, and the bar just outside the region (from the multiple-monitor board).
+- [ ] Region on Wayland: the desktop asks which screen after the box is drawn; picking a different one crops the wrong screen.

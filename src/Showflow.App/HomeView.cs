@@ -24,7 +24,7 @@ internal sealed class HomeView : UserControl
     private readonly RowPicker<CaptureSource> _source;
     private readonly RowPicker<AudioDevice> _mic, _system;
     private readonly ToggleSwitch _micOn = Switch("Record the microphone"), _systemOn = Switch("Record computer sound");
-    private readonly Button _screenKind, _windowKind;
+    private readonly Button _screenKind, _windowKind, _regionKind;
     private readonly Button _record;
     private readonly TextBlock _disk = Ui.Text("", 12, color: Ui.Faint), _count = Ui.Text("", 13, color: Ui.Faint);
     private readonly Border _lowDisk = new() { Classes = { "notice" }, IsVisible = false };
@@ -45,10 +45,11 @@ internal sealed class HomeView : UserControl
         var s = AppSettings.Current;
 
         // ---- The record panel ----
-        _screenKind = KindButton(Icons.Monitor, "Screen"); _windowKind = KindButton(Icons.Window, "Window");
-        _screenKind.Click += (_, _) => SetKind("Screen"); _windowKind.Click += (_, _) => SetKind("Window");
-        var kinds = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 3, Children = { _screenKind, _windowKind } };
-        Grid.SetColumn(_windowKind, 1);
+        _screenKind = KindButton(Icons.Monitor, "Screen"); _windowKind = KindButton(Icons.Window, "Window"); _regionKind = KindButton(Icons.Region, "Region");
+        _screenKind.Click += (_, _) => SetKind("Screen"); _windowKind.Click += (_, _) => SetKind("Window"); _regionKind.Click += (_, _) => SetKind("Region");
+        ToolTip.SetTip(_regionKind, "Record part of a screen: you draw a box when you start");
+        var kinds = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 3, Children = { _screenKind, _windowKind, _regionKind } };
+        Grid.SetColumn(_windowKind, 1); Grid.SetColumn(_regionKind, 2);
 
         _source = new RowPicker<CaptureSource>(Icons.Monitor, "Display", c => c.Name) { Tall = true };
         _mic = new RowPicker<AudioDevice>(Icons.Mic, "Microphone", a => a.Name) { Tall = true };
@@ -161,11 +162,11 @@ internal sealed class HomeView : UserControl
 
     private void SetKind(string kind, bool save = true)
     {
-        kind = kind == "Window" ? "Window" : "Screen";
-        _screenKind.Classes.Set("on", kind == "Screen"); _windowKind.Classes.Set("on", kind == "Window");
+        kind = kind is "Window" or "Region" ? kind : "Screen";
+        _screenKind.Classes.Set("on", kind == "Screen"); _windowKind.Classes.Set("on", kind == "Window"); _regionKind.Classes.Set("on", kind == "Region");
         if (save) AppSettings.Change(x => x with { CaptureKind = kind });
-        _source.Caption = kind == "Window" ? "Window" : "Display";
-        _source.Icon = kind == "Window" ? Icons.Window : Icons.Monitor;
+        _source.Caption = kind switch { "Window" => "Window", "Region" => "Region on", _ => "Display" };
+        _source.Icon = kind switch { "Window" => Icons.Window, "Region" => Icons.Region, _ => Icons.Monitor };
         ShowSources();
     }
 
@@ -230,6 +231,15 @@ internal sealed class HomeView : UserControl
     private async Task StartAsync()
     {
         if (_source.Selected is not { } source) throw new InvalidOperationException("Choose what to record first.");
+        AreaRect? area = null;
+        if (AppSettings.Current.CaptureKind == "Region")
+        {
+            var s0 = AppSettings.Current;
+            var last = s0.AreaWidth > 0 ? new AreaRect(s0.AreaX, s0.AreaY, s0.AreaWidth, s0.AreaHeight) : null;
+            if (TopLevel.GetTopLevel(this) is not Window owner || await AreaPicker.PickAsync(owner, source, last) is not { } picked) return;
+            area = picked;
+            AppSettings.Change(x => x with { AreaX = picked.X, AreaY = picked.Y, AreaWidth = picked.Width, AreaHeight = picked.Height });
+        }
         var mic = _micOn.IsChecked == true ? _mic.Selected : null;
         var system = _systemOn.IsChecked == true ? _system.Selected : null;
         var s = AppSettings.Current;
@@ -238,7 +248,7 @@ internal sealed class HomeView : UserControl
         {
             await _main.RecordAsync(new RecordingOptions(source)
             {
-                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Shortcuts = s.NoteShortcuts, Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
+                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Shortcuts = s.NoteShortcuts, Area = area, Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
             });
         }
         finally { _starting = false; }
