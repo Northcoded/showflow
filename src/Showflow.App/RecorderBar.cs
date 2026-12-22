@@ -144,7 +144,8 @@ internal sealed class RecorderBar : Window
         {
             // Windows 10 2004 and later can leave this window out of the recording entirely.
             if (OperatingSystem.IsWindows() && TryGetPlatformHandle() is { } h) SetWindowDisplayAffinity(h.Handle, 0x11);
-            Place(main, options);
+            // Placed once its size is known.
+            Dispatcher.UIThread.Post(() => Place(main, options), DispatcherPriority.Loaded);
         };
         Closing += async (_, e) =>
         {
@@ -163,7 +164,8 @@ internal sealed class RecorderBar : Window
         var s = options.Source;
         var screen = (s.Width > 0 ? main.Screens.All.FirstOrDefault(x => x.Bounds.Contains(new PixelPoint(s.X + 1, s.Y + 1))) : null) ?? main.Screens.ScreenFromWindow(main) ?? main.Screens.Primary;
         if (screen is null) return;
-        var size = new PixelSize((int)(Bounds.Width * screen.Scaling), (int)(Bounds.Height * screen.Scaling));
+        var measured = Bounds.Width > 1 ? Bounds.Size : DesiredSize;
+        var size = new PixelSize((int)(measured.Width * screen.Scaling), (int)(measured.Height * screen.Scaling));
         var work = screen.WorkingArea;
         var at = new PixelPoint(work.Right - size.Width, work.Bottom - size.Height); // the 24 px margin is part of the window
         if (options.Area is { IsWhole: false } a && s.Kind == SourceKind.Monitor)

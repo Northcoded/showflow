@@ -55,7 +55,21 @@ public sealed class MainWindow : Window
         Opened += async (_, _) =>
         {
             foreach (var (p, error) in await Recorder.RecoverAsync(Store))
-                Toast(error is null ? $"Recovered “{p.Title}”, which was cut off last time." : $"“{p.Title}” could not be recovered: {error}");
+            {
+                if (error is not null) { Toast($"“{p.Title}” could not be recovered: {error}"); continue; }
+                Avalonia.Media.Imaging.Bitmap? picture = null;
+                try
+                {
+                    if (Store.MediaPath(p) is { } media)
+                        picture = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(await Showflow.Media.Exporter.ScreenshotAsync(p, media, null, p.Duration / 2, plain: true)));
+                }
+                catch (Exception e) when (e is Showflow.Media.MediaException or IOException or ArgumentException) { } // the dialog works without a picture
+                switch (await Dialogs.Recovery(this, p, picture))
+                {
+                    case Dialogs.Recovered.Open: await OpenProjectAsync(p); break;
+                    case Dialogs.Recovered.Trash: Store.MoveToTrash(p.Id); Toast($"“{p.Title}” is in the Trash.", "Undo", async () => { Store.Restore(p.Id); await _home.RefreshAsync(); }); break;
+                }
+            }
             await Store.EmptyOlderThanAsync(AppSettings.Current.TrashDays);
             await _home.RefreshAsync();
         };

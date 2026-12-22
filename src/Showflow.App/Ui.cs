@@ -156,6 +156,50 @@ internal static class Dialogs
         ((Border)w.Content!).Child = Spaced(Ui.Text(title, 18, true), Ui.Text(text, color: Ui.Dim), Right(no, yes));
         return await w.ShowDialog<bool>(owner);
     }
+    public enum Recovered { Later, Open, Trash }
+
+    /// <summary>
+    /// After a crash, as designed: what was saved of a recording that didn't finish, with a picture from it, and
+    /// Move to Trash, Decide later or Open in editor.
+    /// </summary>
+    public static async Task<Recovered> Recovery(Visual at, Showflow.Core.RecordingProject p, Avalonia.Media.Imaging.Bitmap? picture)
+    {
+        if (Owner(at) is not { IsVisible: true } owner) return Recovered.Later;
+        var w = Make("Recover a recording", Ui.Text(""));
+        var trash = new Button { Content = "Move to Trash" }; var later = new Button { Content = "Decide later", IsCancel = true }; var open = new Button { Content = "Open in editor", IsDefault = true }.Primary();
+        trash.Click += (_, _) => w.Close(Recovered.Trash); later.Click += (_, _) => w.Close(Recovered.Later); open.Click += (_, _) => w.Close(Recovered.Open);
+        var length = p.Duration.TotalHours >= 1 ? p.Duration.ToString(@"h\:mm\:ss") : p.Duration.ToString(@"m\:ss");
+        var thumb = new Border
+        {
+            Width = 160, Height = 90, CornerRadius = new CornerRadius(8), ClipToBounds = true, Background = Ui.Raised,
+            Child = new Panel
+            {
+                Children =
+                {
+                    picture is null ? new Panel() : new Image { Source = picture, Stretch = Avalonia.Media.Stretch.UniformToFill },
+                    new Border { Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromArgb(190, 0, 0, 0)), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 2),
+                        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(6),
+                        Child = new TextBlock { Text = length, FontSize = 12, FontWeight = Avalonia.Media.FontWeight.SemiBold, Foreground = Avalonia.Media.Brushes.White, FontFeatures = Ui.Digits } },
+                },
+            },
+        };
+        var when = p.CreatedAt.ToLocalTime().DateTime;
+        var day = when.Date == DateTime.Today ? "today" : when.Date == DateTime.Today.AddDays(-1) ? "yesterday" : when.ToString("d MMM");
+        var tracks = p.AudioTracks.Count == 0 ? "video" : "video and " + string.Join(" and ", p.AudioTracks.Select(a => a.Kind switch { Showflow.Core.AudioKind.Microphone => "microphone", Showflow.Core.AudioKind.System => "computer sound", _ => "sound" }).Distinct());
+        var minutes = p.Duration.TotalMinutes >= 1 ? $"{(int)p.Duration.TotalMinutes} min {p.Duration.Seconds} s" : $"{p.Duration.Seconds} s";
+        var info = new StackPanel
+        {
+            Spacing = 3, VerticalAlignment = VerticalAlignment.Center,
+            Children = { Ui.Text($"Recording from {day}, {when:h:mm tt}", 15, true), Ui.Text($"{minutes} of {tracks}", 13, color: Ui.Dim), Ui.Text("The last few seconds may be missing", 13, color: Ui.Dim) },
+        };
+        var card = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(10), Background = Ui.Stage, BorderBrush = Ui.Raised, BorderThickness = new Thickness(1),
+            Child = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 14, Children = { thumb, info } } };
+        ((Border)w.Content!).Child = Spaced(Ui.Text("We saved a recording that didn’t finish", 18, true), Ui.Text("Showflow closed while you were recording. Here’s what we could keep.", color: Ui.Dim), card,
+            new DockPanel { Children = { trash, Right(later, open) } });
+        DockPanel.SetDock(trash, Dock.Left);
+        return await w.ShowDialog<Recovered>(owner);
+    }
+
     /// <summary>Asks for one line of text. Null when cancelled or left empty.</summary>
     public static async Task<string?> Ask(Visual at, string title, string label, string value, string action)
     {

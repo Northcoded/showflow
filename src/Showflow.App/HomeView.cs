@@ -53,6 +53,7 @@ internal sealed class HomeView : UserControl
         if (mic?.Id == _listening) return;
         _level?.Dispose(); _level = null; _listening = mic?.Id;
         _meter.Show(null);
+        _meter.IsVisible = _mic.Items.Any();
         _micNote.IsVisible = _micOn.IsChecked != true && _mic.Items.Any();
         _micNote.Text = "Not recording the microphone."; _micNote.Foreground = Ui.Dim;
         if (mic is null) { _levelTimer.Stop(); return; }
@@ -259,12 +260,14 @@ internal sealed class HomeView : UserControl
         var mics = audio.Where(a => !a.IsSystemAudio).ToList();
         var outs = audio.Where(a => a.IsSystemAudio).ToList();
         _mic.Items = mics; _system.Items = outs;
+        _listening = "refresh"; // the list changed: listen again (or hide the meter)
         _mic.Empty = "No microphone found"; _system.Empty = "Not available";
         if (_mic.Selected is null || !mics.Contains(_mic.Selected)) _mic.Selected = mics.FirstOrDefault(a => a.Id == s.Microphone) ?? mics.FirstOrDefault(a => a.IsDefault) ?? mics.FirstOrDefault();
         if (_system.Selected is null || !outs.Contains(_system.Selected)) _system.Selected = outs.FirstOrDefault(a => a.Id == s.SystemAudio) ?? outs.FirstOrDefault(a => a.IsDefault) ?? outs.FirstOrDefault();
         _micOn.IsChecked = mics.Count > 0 && s.Microphone != "";
         _systemOn.IsChecked = outs.Count > 0 && s.SystemAudio is { Length: > 0 };
         _micOn.IsEnabled = mics.Count > 0; _systemOn.IsEnabled = outs.Count > 0;
+        Listen();
     }
 
     /// <summary>Starts recording with what's chosen here, as Start recording does: from the shortcut in any app.</summary>
