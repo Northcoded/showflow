@@ -211,3 +211,14 @@ public class ScrollingCoverTests
         finally { Directory.Delete(dir, true); }
     }
 }
+
+public class FindHighlightTests
+{
+    [Fact]
+    public void HighlightCoversTheMatchedLettersWhateverTheSpacing()
+    {
+        Assert.Equal((6, 7), ScreenIndex.Locate("Click Approve to send", "approve"));
+        Assert.Equal((0, 11), ScreenIndex.Locate("Create Deal now", "createdeal")); // spaces ignored, but kept in the highlight
+        Assert.Equal((0, 0), ScreenIndex.Locate("Nothing here", "invoice"));
+    }
+}

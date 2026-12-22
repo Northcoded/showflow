@@ -82,8 +82,29 @@ public static class ScreenIndex
         return lines;
     }
 
+    /// <summary>When the screen of this recording was read, if it has been.</summary>
+    public static DateTime? ReadOn(string recording)
+    {
+        var path = PathFor(recording);
+        return File.Exists(path) ? File.GetLastWriteTime(path) : null;
+    }
+
     /// <summary>Letters and digits only, lower case: the reader sometimes misses or adds spaces.</summary>
     public static string Key(string text) => new string(text.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+
+    /// <summary>Where the words searched for are in a line, ignoring case, spaces and punctuation as the search does.</summary>
+    public static (int From, int Length) Locate(string text, string words)
+    {
+        var key = Key(words);
+        if (key.Length == 0) return (0, 0);
+        // Map each letter or digit of the line back to its place, then find the key among them.
+        var places = new List<int>(); var letters = new System.Text.StringBuilder();
+        for (var i = 0; i < text.Length; i++) if (char.IsLetterOrDigit(text[i])) { places.Add(i); letters.Append(char.ToLowerInvariant(text[i])); }
+        var at = letters.ToString().IndexOf(key, StringComparison.Ordinal);
+        if (at < 0) return (0, 0);
+        int start = places[at], end = places[at + key.Length - 1] + 1;
+        return (start, end - start);
+    }
 
     /// <summary>Lines whose text holds the words searched for, ignoring case, spaces and punctuation.</summary>
     public static IEnumerable<ScreenLine> Search(IEnumerable<ScreenLine> lines, string words)

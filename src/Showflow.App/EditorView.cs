@@ -341,9 +341,9 @@ internal sealed class EditorView : UserControl
             if (covers.Count > 0)
             {
                 q = q with { Events = [.. q.Events, .. covers] };
-                done.Add($"covered {covers.Count} private detail{(covers.Count == 1 ? "" : "s")} ({string.Join(", ", covers.GroupBy(c => c.Text).Select(g => $"{g.Count()} {g.Key!.ToLowerInvariant()}{(g.Count() == 1 ? "" : "s")}"))})");
+                done.Add("covered " + string.Join(", ", covers.GroupBy(c => c.Text).Select(g => $"{g.Count()} {g.Key!.ToLowerInvariant()}{(g.Count() == 1 ? "" : g.Key!.EndsWith('s') ? "es" : "s")}")));
             }
-            else done.Add("found nothing private on screen");
+            else done.Add("found no private details");
         }
         if (found is { Count: > 0 }) { q = q with { Events = [.. q.Events.Where(e => e is not CaptionEvent), .. KeepRetakenWords(q, found)] }; done.Add("wrote the transcript"); }
         if (pauses.IsChecked == true && voice is not null)
@@ -367,7 +367,7 @@ internal sealed class EditorView : UserControl
         _edit.Apply(q);
         if (found is { Count: > 0 }) ShowSide(true);
         var list = done.Count == 1 ? done[0] : string.Join(", ", done.SkipLast(1)) + " and " + done[^1];
-        ToastUndo(char.ToUpper(list[0]) + list[1..] + ".");
+        Toast(char.ToUpper(list[0]) + list[1..] + ".", "Undo all", _edit.Undo); // one undo takes back the whole Polish
         if (aiProblem is not null) await Dialogs.Message(this, "The AI helper didn't write anything", aiProblem);
     }
 
@@ -778,8 +778,28 @@ internal sealed class EditorView : UserControl
                 }
                 if (a.Shape is AnnotationShape.Rectangle or AnnotationShape.Circle or AnnotationShape.Arrow && a.Style != BoxStyle.Highlight)
                     items.Add(Amount("Thickness", a.Thickness, 1, 24, v => $"{v:0} px", v => Change<AnnotationEvent>(a.Id, x => x with { Thickness = Math.Round(v) }, "thickness")));
-                if (a.IsRedaction && !string.IsNullOrEmpty(a.Text)) items.Add(Ui.Text($"Found by reading the screen: {a.Text.ToLowerInvariant()}. Play through it to check: anything that scrolls or moves may need a bigger box or more time.", 12, color: Ui.Dim));
-                if (a.Shape is AnnotationShape.Blur or AnnotationShape.Pixelate) items.Add(Ui.Text("For passwords or client data, use Cover: it removes what’s underneath completely. Check the whole time range, since it doesn’t follow things that move.", 12, color: Ui.Dim));
+                if (a.IsRedaction)
+                {
+                    // As designed: where it came from, Solid / Blur / Pixelate, use that for all covers, and whether it follows text.
+                    if (!string.IsNullOrEmpty(a.Text))
+                        items.Add(new Border { Classes = { "notice" }, Padding = new Thickness(12, 10), Child = new StackPanel { Spacing = 3, Children = {
+                            Ui.Text($"Found by reading the screen: {a.Text.ToLowerInvariant()}", 13, true),
+                            Ui.Text("Play through it to check. Anything that scrolls or moves may need a bigger box or more time.", 12, color: Ui.Dim) } } });
+                    var style = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 3 };
+                    foreach (var (shape, text, col) in new[] { (AnnotationShape.Mask, "Solid", 0), (AnnotationShape.Blur, "Blur", 1), (AnnotationShape.Pixelate, "Pixelate", 2) })
+                    {
+                        var b = new Button { Classes = { "tab" }, Content = text, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                        b.Classes.Set("on", a.Shape == shape);
+                        b.Click += (_, _) => { Change<AnnotationEvent>(a.Id, x => x with { Shape = shape }, "cover-style"); ShowInspector(); };
+                        Grid.SetColumn(b, col); style.Children.Add(b);
+                    }
+                    items.Add(Caption("Style")); items.Add(new Border { Classes = { "track" }, Child = style });
+                    var others = _edit.Current.Events.OfType<AnnotationEvent>().Count(o => o.IsRedaction && o.Id != a.Id && o.Shape != a.Shape);
+                    if (others > 0)
+                        items.Add(Ui.Button($"Use this style for all covers ({others} more)", () => _edit.Apply(_edit.Current with { Events = _edit.Current.Events.Select(e => e is AnnotationEvent o && o.IsRedaction ? o with { Shape = a.Shape } : e).ToList() })).Quiet());
+                    if (a.Path is { Count: > 1 }) items.Add(Ui.Text("Follows the text when it scrolls. On a sudden jump it briefly covers both places.", 12, color: Ui.Faint));
+                }
+                if (a.Shape is AnnotationShape.Blur or AnnotationShape.Pixelate) items.Add(Ui.Text("For passwords or client data, Solid is safest: it removes what’s underneath completely.", 12, color: Ui.Dim));
                 break;
             case ZoomEvent z:
                 items.Add(Amount("Strength", z.Scale, 1.05, 6, v => $"{v:0.0}×", v => Change<ZoomEvent>(z.Id, x => x with { Scale = v, Automatic = false }, "scale")));
