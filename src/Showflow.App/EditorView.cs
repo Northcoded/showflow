@@ -295,18 +295,28 @@ internal sealed class EditorView : UserControl
         await _player.PauseAsync();
         var p = _edit.Current; var voice = p.AudioTracks.FirstOrDefault(t => t.Kind == AudioKind.Microphone) ?? p.AudioTracks.FirstOrDefault();
         var clicks = p.Events.OfType<ClickEvent>().Any(); var model = SpeechPanel.Preferred(); var captioned = Captions.Of(p).Any();
-        CheckBox Offer(string text, string about, bool possible, bool on) => new()
+        // As designed: each fix with what it does, and on the right what it will work on.
+        CheckBox Offer(string text, string about, bool possible, bool on, string? detail = null)
         {
-            IsChecked = possible && on, IsEnabled = possible, Content = new StackPanel { Margin = new Thickness(4, 0, 0, 0), Children = { Ui.Text(text, 14, true), Ui.Text(about, 13, color: Ui.Dim) } }
-        };
-        var pauses = Offer("Cut long pauses", voice is null ? "This recording has no sound." : "Takes out silences longer than a second.", voice is not null, true);
-        var sound = Offer("Improve the sound", voice is null ? "This recording has no sound." : "Less background noise, steadier loudness.", voice is not null, true);
-        var zooms = Offer("Zoom in on clicks", clicks ? "Follows what you clicked on." : "No clicks were noted in this recording.", clicks, true);
-        var words = Offer("Write a transcript", voice is null ? "This recording has no sound." : captioned ? "Already done. Tick to do it again." : model.IsHere ? "For captions, guides and cutting by words." : $"Downloads a {model.Megabytes} MB speech model first, once.", voice is not null, !captioned);
+            var words = new StackPanel { Margin = new Thickness(4, 0, 0, 0), Children = { Ui.Text(text, 14, true), Ui.Text(about, 13, color: Ui.Dim) } };
+            var row = new DockPanel { Children = { words } };
+            if (detail is not null && possible)
+            {
+                var right = new TextBlock { Text = detail, FontSize = 12, Foreground = Ui.Faint, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 2, 0, 0) };
+                DockPanel.SetDock(right, Dock.Right); row.Children.Insert(0, right);
+            }
+            return new CheckBox { IsChecked = possible && on, IsEnabled = possible, Content = row, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+        }
+        var clickCount = p.Events.OfType<ClickEvent>().Count();
+        var micName = voice is { } v0 ? (v0.Kind == AudioKind.Microphone ? "Mic" : "Sound") : null;
+        var pauses = Offer("Cut long pauses", voice is null ? "This recording has no sound." : "Takes out silences longer than a second.", voice is not null, true, micName);
+        var sound = Offer("Improve the sound", voice is null ? "This recording has no sound." : "Less background noise, steadier loudness.", voice is not null, true, micName);
+        var zooms = Offer("Zoom in on clicks", clicks ? "Follows what you clicked on." : "No clicks were noted in this recording.", clicks, true, $"{clickCount} click{(clickCount == 1 ? "" : "s")}");
+        var words = Offer("Write a transcript", voice is null ? "This recording has no sound." : captioned ? "Already done. Tick to do it again." : model.IsHere ? "For captions, guides and cutting by words." : $"Downloads a {model.Megabytes} MB speech model first, once.", voice is not null, !captioned, model.Name + " model");
         var ai = Offer("Name it, add chapters and a summary", voice is null ? "This recording has no sound." : AssistantPanel.Ready ? $"Written from the transcript by {AppSettings.Current.AssistantModel} on your Ollama." : "Turn on the AI helper on the main screen to use this.",
             voice is not null && AssistantPanel.Ready, p.Title == new RecordingProject().Title || !p.Events.OfType<MarkerEvent>().Any());
-        var secrets = Offer("Cover private details", TextFinder.IsReady ? "Reads the screen for emails, phone and card numbers, and covers them. Takes a little while." : $"Downloads a {TextFinder.Megabytes} MB text model first, once. Reads the screen for emails, phone and card numbers, and covers them.", true, false);
-        if (!await Choose("Polish this video", "Polish", pauses, sound, zooms, words, ai, secrets, Ui.Text("Your original recording is never changed, and one undo brings everything back.", 13, color: Ui.Dim))) return;
+        var secrets = Offer("Cover private details", TextFinder.IsReady ? "Reads the screen for emails, phone and card numbers, and covers them. Takes a little while." : $"Downloads a {TextFinder.Megabytes} MB text model first, once. Reads the screen for emails, phone and card numbers, and covers them.", true, false, "Solid boxes");
+        if (!await PolishChoices([pauses, sound, zooms, words, ai, secrets])) return;
         List<CaptionEvent>? found = null;
         if (words.IsChecked == true)
         {
@@ -600,6 +610,7 @@ internal sealed class EditorView : UserControl
         {
             (Key.Z, true) => shift ? _edit.Redo : _edit.Undo,
             (Key.F, true) => ShowFind,
+            (Key.E, true) => () => _ = Ui.Guard(this, ExportAsync),
             (Key.Y, true) => _edit.Redo,
             (Key.Space, false) => () => _ = TogglePlay(),
             (Key.Left, false) => () => _ = shift ? SeekAsync(_player.Position - TimeSpan.FromSeconds(1)) : _player.StepAsync(-1),
@@ -1043,31 +1054,145 @@ internal sealed class EditorView : UserControl
     }
     private void Open(string path) => _ = TopLevel.GetTopLevel(this)?.Launcher.LaunchUriAsync(new Uri(path));
     private void Done(string what, string path) => Toast($"{what} {Path.GetFileName(path)}", "Show in folder", () => Open(Path.GetDirectoryName(path)! + Path.DirectorySeparatorChar));
+    /// <summary>
+    /// The export window, as designed: Video, Step-by-step guide and Screenshots tabs; format tiles; size, quality and
+    /// captions; and how long, how big and how quick it will be. Then an "Exported" window to open or show the file.
+    /// </summary>
     private async Task ExportAsync()
     {
         await _player.PauseAsync();
         var s = _edit.Current.Export; var p = _edit.Current;
-        var sizes = new List<(int H, string Name)> { (0, $"Same as the recording ({p.Width}×{p.Height})") };
-        if (p.Height < 2160) sizes.Add((2160, "4K (2160p), sharper on YouTube, bigger file"));
+        var sizes = new List<(int H, string Name)> { (0, $"Same as recording ({p.Height}p)") };
+        if (p.Height < 2160) sizes.Add((2160, "4K"));
         foreach (var h in new[] { 2160, 1440, 1080, 720, 480 }) if (h < p.Height) sizes.Add((h, $"{h}p"));
-        RadioButton Kind(ExportFormat f, string text, string about) => new() { GroupName = "format", Tag = f, IsChecked = s.Format == f, Content = new StackPanel { Margin = new Thickness(4, 0, 0, 0), Children = { Ui.Text(text, 14, true), Ui.Text(about, 13, color: Ui.Dim) } } };
-        RadioButton[] kinds = [Kind(ExportFormat.Mp4, "Video", "MP4. Plays everywhere, and right for almost everything."), Kind(ExportFormat.WebM, "Web video", "WebM. Smaller, for your own website."), Kind(ExportFormat.Gif, "Animated GIF", "Short and silent, for emails and help pages.")];
-        string[] qualities = ["Smaller file", "Balanced", "Best quality"];
-        var quality = Ui.Choice(qualities, qualities[(int)s.Quality]);
+        string[] qualities = ["Smaller file", "Balanced", "High"];
+        var w = new Window { Title = "Export", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var length = Timeline.OutputDuration(p);
+
+        // Format tiles.
+        var format = s.Format;
+        var tiles = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 8 };
+        var tileButtons = new List<(Button B, ExportFormat F)>();
+        foreach (var (f, name, about, col) in new[] { (ExportFormat.Mp4, "MP4", "Plays everywhere", 0), (ExportFormat.WebM, "WebM", "Smaller, for the web", 1), (ExportFormat.Gif, "GIF", "Short clips, no sound", 2) })
+        {
+            var b = new Button { Classes = { "card" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 10),
+                Content = new StackPanel { Spacing = 2, Children = { Ui.Text(name, 15, true), Ui.Text(about, 12, color: Ui.Dim) } } };
+            Grid.SetColumn(b, col); tiles.Children.Add(b); tileButtons.Add((b, f));
+        }
         var size = Ui.Choice(sizes.Select(x => x.Name), sizes.FirstOrDefault(x => x.H == s.Height, sizes[0]).Name);
-        var gpu = Ui.Check("Use the graphics card if possible (MP4)", s.HardwareEncoding);
-        var burn = Ui.Check("Show captions in the video", p.BurnCaptions); var srt = Ui.Check("Also save a subtitle file (.srt)", s.SubtitleFile);
-        burn.IsVisible = srt.IsVisible = Captions.Of(p).Any();
-        var more = new Expander { Header = "Size and quality", HorizontalAlignment = HorizontalAlignment.Stretch, Content = Dialogs.Spaced(Ui.Labeled("Size", size), Ui.Labeled("Quality", quality), gpu) };
-        if (!await Choose("Export video", "Choose where to save…", Ui.Text($"{TimeText.Format(Timeline.OutputDuration(p))} long", 14, color: Ui.Dim), kinds[0], kinds[1], kinds[2], burn, srt, more)) return;
-        s = new ExportSettings { Format = (ExportFormat)kinds.First(k => k.IsChecked == true).Tag!, Quality = (ExportQuality)Math.Max(0, quality.SelectedIndex), Height = sizes.First(x => x.Name == (string)size.SelectedItem!).H, HardwareEncoding = gpu.IsChecked == true, SubtitleFile = srt.IsChecked == true };
-        var show = burn.IsChecked == true;
+        var quality = Ui.Choice(qualities, qualities[(int)s.Quality]);
+        // Captions: none, burned in, or a separate .srt file.
+        var hasCaptions = Captions.Of(p).Any();
+        var captions = p.BurnCaptions ? 1 : s.SubtitleFile ? 2 : 0;
+        var captionRow = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 3 };
+        var captionButtons = new List<Button>();
+        foreach (var (text, n) in new[] { ("None", 0), ("Burned in", 1), ("Separate .srt file", 2) })
+        {
+            var b = new Button { Classes = { "tab" }, Content = text, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+            b.Click += (_, _) => { captions = n; foreach (var o in captionButtons) o.Classes.Set("on", o == b); };
+            b.Classes.Set("on", n == captions); Grid.SetColumn(b, n); captionRow.Children.Add(b); captionButtons.Add(b);
+        }
+        var gpu = Ui.Check("Use the graphics card if possible", s.HardwareEncoding);
+        var estimate = new TextBlock { FontSize = 12, Foreground = Ui.Faint, VerticalAlignment = VerticalAlignment.Center };
+        void Estimate()
+        {
+            var h = sizes.First(x => x.Name == (string)size.SelectedItem!).H; if (h == 0) h = p.Height;
+            var q = Math.Max(0, quality.SelectedIndex);
+            // Rough sizes for screen recordings, which compress well: MB per minute at 1080p.
+            var perMinute = format switch { ExportFormat.Gif => 30.0, ExportFormat.WebM => new[] { 3.0, 6.0, 10.0 }[q], _ => new[] { 5.0, 9.0, 14.0 }[q] } * Math.Pow(h / 1080.0, 1.6);
+            var mb = Math.Max(1, length.TotalMinutes * perMinute);
+            var minutes = Math.Max(0.2, length.TotalMinutes * (h / 1080.0) * (format == ExportFormat.Mp4 && gpu.IsChecked == true ? 0.1 : 0.25));
+            estimate.Text = $"{TimeText.Format(length)} long · about {(mb >= 10 ? $"{mb:0}" : $"{mb:0.0}")} MB · about {(minutes < 1 ? $"{Math.Max(10, Math.Round(minutes * 60 / 10) * 10):0} s" : $"{Math.Round(minutes):0} min")}";
+        }
+        void ShowFormat() { foreach (var (b, f) in tileButtons) b.Classes.Set("on", f == format); captionRow.IsEnabled = format != ExportFormat.Gif; gpu.IsVisible = format == ExportFormat.Mp4; Estimate(); }
+        foreach (var (b, f) in tileButtons) b.Click += (_, _) => { format = f; ShowFormat(); };
+        size.SelectionChanged += (_, _) => Estimate(); quality.SelectionChanged += (_, _) => Estimate(); gpu.IsCheckedChanged += (_, _) => Estimate();
+        ShowFormat();
+
+        var go = false;
+        var ok = new Button { Content = "Export…", IsDefault = true }.Primary(); var cancel = new Button { Content = "Cancel", IsCancel = true };
+        ok.Click += (_, _) => { go = true; w.Close(); }; cancel.Click += (_, _) => w.Close();
+        var videoTab = Dialogs.Spaced(Ui.Labeled("Format", tiles),
+            new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 12, Children = { Ui.Labeled("Size", size), new Border { Child = Ui.Labeled("Quality", quality), [Grid.ColumnProperty] = 1 } } },
+            hasCaptions ? Ui.Labeled("Captions", new Border { Classes = { "track" }, Child = captionRow }) : new Panel(), gpu);
+        // The other two tabs lead to what already makes them.
+        Func<Task>? other = null;
+        var guideTab = Dialogs.Spaced(Ui.Text("A step-by-step guide with a screenshot for each marker or numbered step, as a web page and a Markdown file.", 13, color: Ui.Dim),
+            Ui.Button("Make the guide…", () => { other = GuideAsync; w.Close(); return Task.CompletedTask; }).Primary());
+        var shotTab = Dialogs.Spaced(Ui.Text($"A picture of the moment at the playhead ({TimeText.Format(_player.Position)}), with everything drawn on it.", 13, color: Ui.Dim),
+            Ui.Button("Save a picture…", () => { other = ScreenshotAsync; w.Close(); return Task.CompletedTask; }).Primary());
+        var body = new ContentControl { Content = videoTab };
+        var tabs = new Grid { ColumnDefinitions = new("*,*,*"), ColumnSpacing = 3 };
+        var tabButtons = new List<Button>();
+        foreach (var (text, page, col) in new (string, Control, int)[] { ("Video", videoTab, 0), ("Step-by-step guide", guideTab, 1), ("Screenshots", shotTab, 2) })
+        {
+            var b = new Button { Classes = { "tab" }, Content = text, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+            b.Click += (_, _) => { body.Content = page; foreach (var o in tabButtons) o.Classes.Set("on", o == b); ok.IsVisible = estimate.IsVisible = page == videoTab; };
+            b.Classes.Set("on", col == 0); Grid.SetColumn(b, col); tabs.Children.Add(b); tabButtons.Add(b);
+        }
+        var footer = new DockPanel { Children = { Dialogs.Right(cancel, ok), estimate } };
+        DockPanel.SetDock(footer.Children[0], Dock.Right);
+        w.Content = new Border { Padding = new Thickness(24), Width = 520, Child = Dialogs.Spaced(Ui.Text("Export", 19, true), new Border { Classes = { "track" }, Child = tabs }, body, footer) };
+        await w.ShowDialog(_main);
+        if (other is not null) { await other(); return; }
+        if (!go) return;
+
+        s = new ExportSettings { Format = format, Quality = (ExportQuality)Math.Max(0, quality.SelectedIndex), Height = sizes.First(x => x.Name == (string)size.SelectedItem!).H, HardwareEncoding = gpu.IsChecked == true, SubtitleFile = hasCaptions && captions == 2 };
+        var show = hasCaptions && captions == 1;
         if (s != _edit.Current.Export || show != p.BurnCaptions) _edit.Apply(_edit.Current with { Export = s, BurnCaptions = show });
         p = _edit.Current;
         if (await SavePathAsync("Export video", s.Format switch { ExportFormat.WebM => "webm", ExportFormat.Gif => "gif", _ => "mp4" }, s.Format.ToString()) is not { } path) return;
-        await Dialogs.Progress(this, "Exporting video", (progress, ct) => Exporter.ExportAsync(p, _file, _cursor, path, progress, ct));
-        Done("Exported", path);
+        await Dialogs.Progress(this, "Exporting…", (progress, ct) => Exporter.ExportAsync(p, _file, _cursor, path, progress, ct));
+        await ExportedAsync(path, p);
     }
+
+    /// <summary>The "Exported" window, as designed: the file, its size, and Show in folder, Play, Export a guide too, Done.</summary>
+    private async Task ExportedAsync(string path, RecordingProject p)
+    {
+        var w = new Window { Title = "Exported", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var info = new FileInfo(path);
+        var height = p.Export.Height == 0 ? p.Height : p.Export.Height;
+        var details = $"{(info.Exists ? info.Length / 1048576.0 : 0):0.#} MB · {height}p · {TimeText.Format(Timeline.OutputDuration(p))}";
+        var folder = Ui.Button("Show in folder", () => Open(Path.GetDirectoryName(path)! + Path.DirectorySeparatorChar)).With(Icons.Folder);
+        var play = Ui.Button("Play", () => Open(path)).With(Icons.Play);
+        var guide = Ui.Button("Export a guide too", async () => { w.Close(); await GuideAsync(); });
+        var done = new Button { Content = "Done", IsDefault = true, IsCancel = true }.Primary();
+        done.Click += (_, _) => w.Close();
+        var footer = new DockPanel { Children = { Dialogs.Right(done), guide } };
+        DockPanel.SetDock(footer.Children[0], Dock.Right);
+        w.Content = new Border
+        {
+            Padding = new Thickness(24), Width = 460,
+            Child = Dialogs.Spaced(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { Ui.Icon(Icons.Check, 22, Ui.Accent), Ui.Text("Exported", 19, true) } },
+                Ui.Text(Path.GetFileName(path), 15, true), Ui.Text(details, 13, color: Ui.Dim), new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { folder, play } }, footer),
+        };
+        await w.ShowDialog(_main);
+    }
+
+    /// <summary>The Polish window, as designed: what to fix, how long it takes, and "Polish N things".</summary>
+    private async Task<bool> PolishChoices(CheckBox[] offers)
+    {
+        var w = new Window { Title = "Polish", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var ok = new Button { IsDefault = true }.Primary(); var cancel = new Button { Content = "Cancel", IsCancel = true };
+        void Count()
+        {
+            var n = offers.Count(o => o.IsChecked == true);
+            ok.Content = n == 0 ? "Polish" : $"Polish {n} thing{(n == 1 ? "" : "s")}"; ok.IsEnabled = n > 0;
+        }
+        foreach (var o in offers) o.IsCheckedChanged += (_, _) => Count();
+        Count();
+        ok.Click += (_, _) => w.Close(true); cancel.Click += (_, _) => w.Close(false);
+        var footer = new DockPanel { Children = { Dialogs.Right(cancel, ok), new TextBlock { Text = "About a minute · runs on this computer", FontSize = 12, Foreground = Ui.Faint, VerticalAlignment = VerticalAlignment.Center } } };
+        DockPanel.SetDock(footer.Children[0], Dock.Right);
+        w.Content = new Border
+        {
+            Padding = new Thickness(24), Width = 470,
+            Child = Dialogs.Spaced([Ui.Text("Polish", 19, true), Ui.Text("Pick what to fix. Every change can be undone and tweaked on the timeline.", 13, color: Ui.Dim), .. offers,
+                Ui.Text("Your original recording is never changed.", 12, color: Ui.Faint), footer]),
+        };
+        return await w.ShowDialog<bool>(_main);
+    }
+
     private async Task<bool> Choose(string title, string action, params Control[] content)
     {
         var w = new Window { Title = title, SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };

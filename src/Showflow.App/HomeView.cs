@@ -153,9 +153,12 @@ internal sealed class HomeView : UserControl
         _record.Click += async (_, _) => await Ui.Guard(_record, StartAsync);
 
         var diskLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { Ui.Icon(Icons.Drive, 15, Ui.Faint), _disk } };
-        var panelTop = new StackPanel { Spacing = 12, Children = { Section("Record"), new Border { Classes = { "track" }, Child = kinds }, devices, options, _record, _lowDisk } };
+        var panelTop = new StackPanel { Spacing = 12, Children = { Section("Record"), new Border { Classes = { "track" }, Child = kinds }, devices, options, _lowDisk } };
+        // Start recording stays in view at the bottom, however many options are open above it.
+        var bottom = new StackPanel { Spacing = 12, Children = { _record, diskLine } };
+        _record.Margin = new Thickness(0);
         var panel = new DockPanel { Margin = new Thickness(20, 18, 20, 18) };
-        DockPanel.SetDock(diskLine, Dock.Bottom); panel.Children.Add(diskLine); panel.Children.Add(new ScrollViewer { Content = panelTop, Margin = new Thickness(0, 0, 0, 12) });
+        DockPanel.SetDock(bottom, Dock.Bottom); panel.Children.Add(bottom); panel.Children.Add(new ScrollViewer { Content = panelTop, Margin = new Thickness(0, 0, 0, 12) });
         var left = new Border { Width = 352, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 1, 0), Child = panel };
 
         // ---- The recordings ----
