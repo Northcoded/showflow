@@ -249,6 +249,16 @@ internal sealed class EditorView : UserControl
         DockPanel.SetDock(track, Dock.Top);
         return new DockPanel { Children = { track, _side } };
     }
+    /// <summary>Hides the camera (or shows it large) for five seconds from the playhead; the stretch can be moved and resized on the timeline.</summary>
+    private void AddCameraStretch(bool hidden)
+    {
+        var at = _player.Position;
+        var length = TimeSpan.FromSeconds(Math.Min(5, Math.Max(0.5, (_edit.Current.Duration - at).TotalSeconds)));
+        var stretch = new CameraEvent { Start = at, Duration = length, Hidden = hidden };
+        _edit.Apply(_edit.Current with { Events = [.. _edit.Current.Events, stretch] });
+        Select(stretch.Id, null);
+    }
+
     private void ShowFind()
     {
         _side.Content = _find;
@@ -690,8 +700,8 @@ internal sealed class EditorView : UserControl
         if (e is not null)
         {
             var id = e.Id;
-            var name = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Circle => "Circle", AnnotationShape.Step => "Step", AnnotationShape.Arrow => "Arrow", AnnotationShape.Text => "Text", AnnotationShape.Spotlight => "Spotlight", _ => "Hidden area" }, ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", KeyEvent => "Shortcut", _ => "Item" };
-            var icon = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => Icons.Box, AnnotationShape.Circle => Icons.Circle, AnnotationShape.Step => Icons.Step, AnnotationShape.Arrow => Icons.Arrow, AnnotationShape.Text => Icons.Text, AnnotationShape.Spotlight => Icons.Spotlight, _ => Icons.Hide }, ZoomEvent => Icons.Zoom, MarkerEvent => Icons.Marker, CaptionEvent => Icons.Captions, KeyEvent => Icons.Keyboard, _ => Icons.Mic };
+            var name = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Circle => "Circle", AnnotationShape.Step => "Step", AnnotationShape.Arrow => "Arrow", AnnotationShape.Text => "Text", AnnotationShape.Spotlight => "Spotlight", _ => "Hidden area" }, ZoomEvent => "Zoom", MarkerEvent => "Marker", CaptionEvent => "Caption", VoiceoverEvent => "New take", KeyEvent => "Shortcut", CameraEvent => "Camera", _ => "Item" };
+            var icon = e switch { AnnotationEvent a => a.Shape switch { AnnotationShape.Rectangle => Icons.Box, AnnotationShape.Circle => Icons.Circle, AnnotationShape.Step => Icons.Step, AnnotationShape.Arrow => Icons.Arrow, AnnotationShape.Text => Icons.Text, AnnotationShape.Spotlight => Icons.Spotlight, _ => Icons.Hide }, ZoomEvent => Icons.Zoom, MarkerEvent => Icons.Marker, CaptionEvent => Icons.Captions, KeyEvent => Icons.Keyboard, CameraEvent => Icons.Camera, _ => Icons.Mic };
             var tile = new Border { Width = 28, Height = 28, CornerRadius = new CornerRadius(7), Background = AppTheme.Surface2, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1),
                 Child = Ui.Icon(icon, 15, e is AnnotationEvent { IsRedaction: false } an && Color.TryParse(an.Color, out var ac) && an.Color != "#111111" ? new SolidColorBrush(ac) : AppTheme.Text) };
             ((Control)tile.Child).HorizontalAlignment = HorizontalAlignment.Center;
@@ -776,6 +786,18 @@ internal sealed class EditorView : UserControl
                 var notes = new TextBox { Text = m.Notes, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 90 }; notes.TextChanged += (_, _) => { if ((notes.Text ?? "") != (m.Notes ?? "")) Change<MarkerEvent>(m.Id, x => x with { Notes = notes.Text }, "notes"); };
                 items.Add(Caption("Chapter title")); items.Add(label); items.Add(Caption("Step for the guide")); items.Add(notes);
                 if (Captions.SaidAt(p, m) is { Length: > 0 } said) { var use = Ui.Button("Use what was said", () => { Change<MarkerEvent>(m.Id, x => x with { Notes = said }, "said"); ShowInspector(); }, said); use.Classes.Add("small"); items.Add(use); }
+                break;
+            case CameraEvent ce:
+                items.Add(Caption("Here the camera is"));
+                var showing = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 3 };
+                foreach (var (hidden, text, col) in new[] { (true, "Hidden", 0), (false, "Shown large", 1) })
+                {
+                    var b = new Button { Classes = { "tab" }, Content = text, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                    b.Classes.Set("on", ce.Hidden == hidden);
+                    b.Click += (_, _) => { Change<CameraEvent>(ce.Id, x => x with { Hidden = hidden }, "camera"); ShowInspector(); };
+                    Grid.SetColumn(b, col); showing.Children.Add(b);
+                }
+                items.Add(new Border { Classes = { "track" }, Child = showing });
                 break;
             case KeyEvent k:
                 var keys = new TextBox { Text = k.Keys }; keys.TextChanged += (_, _) => { if (keys.Text != k.Keys) Change<KeyEvent>(k.Id, x => x with { Keys = keys.Text ?? "" }, "keys"); };
@@ -926,6 +948,38 @@ internal sealed class EditorView : UserControl
                 items.Add(Tiles([(PointerLook.Dark, "Dark", (Control)Ui.Icon(Icons.Select, 18)), (PointerLook.Light, "Light", Ui.Icon(Icons.Select, 18, Brushes.White)),
                     (PointerLook.Dot, "Dot", new Border { Width = 18, Height = 18, CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Color.Parse("#73FFD84D")), BorderBrush = AppTheme.Text2, BorderThickness = new Thickness(1) })],
                     ps.Look, v => { Set(x => x with { Look = v }, "look"); ShowInspector(); }));
+            }
+        }
+        if (p.Camera is { } cam)
+        {
+            // The webcam: recorded separately, so its bubble can still change. Drag it on the picture to move it.
+            void SetCam(Func<CameraStyle, CameraStyle> change, string key) { _fromInspector = true; try { _edit.Apply(_edit.Current with { Camera = change(_edit.Current.Camera!) }, "camera-" + key); } finally { _fromInspector = false; } }
+            items.Add(Caption("Camera"));
+            items.Add(Pair("Show the camera", Switch("Show the camera", cam.Show, v => { SetCam(x => x with { Show = v }, "show"); ShowInspector(); })));
+            if (cam.Show)
+            {
+                Control Choose<T>(string label, (T Value, string Text)[] options, T current, Action<T> pick) where T : notnull
+                {
+                    var g = new Grid { ColumnSpacing = 3 };
+                    for (var i = 0; i < options.Length; i++)
+                    {
+                        g.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+                        var (value, text) = options[i];
+                        var b = new Button { Classes = { "tab" }, Content = text, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                        b.Classes.Set("on", Equals(value, current));
+                        b.Click += (_, _) => { pick(value); ShowInspector(); };
+                        Grid.SetColumn(b, i); g.Children.Add(b);
+                    }
+                    return Pair(label, new Border { Classes = { "track" }, Child = g, Width = 170 });
+                }
+                items.Add(Choose("Shape", [(CameraShape.Circle, "Circle"), (CameraShape.Rounded, "Rounded")], cam.Shape, v => SetCam(x => x with { Shape = v }, "shape")));
+                items.Add(Choose("Size", [(CameraSize.Small, "S"), (CameraSize.Medium, "M"), (CameraSize.Large, "L")], cam.Size, v => SetCam(x => x with { Size = v }, "size")));
+                items.Add(Choose("Corner", [(Corner.TopLeft, "↖"), (Corner.TopRight, "↗"), (Corner.BottomLeft, "↙"), (Corner.BottomRight, "↘")], cam.X is null ? cam.Corner : (Corner)(-1),
+                    v => SetCam(x => x with { Corner = v, X = null, Y = null }, "corner")));
+                var hide = Ui.Button("Hide it from here", () => AddCameraStretch(true)).With(Icons.Hide);
+                var large = Ui.Button("Show it large from here", () => AddCameraStretch(false)).With(Icons.Zoom);
+                items.Add(new WrapPanel { Children = { hide, large }, ItemSpacing = 6, LineSpacing = 6 });
+                items.Add(Ui.Text("Drag the bubble on the picture to move it.", 12, color: Ui.Faint));
             }
         }
         if (p.AudioTracks.Count > 0) items.Add(Caption("Audio"));

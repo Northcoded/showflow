@@ -93,7 +93,10 @@ internal sealed class TimelineView : Control
         var keyTop = captionTop + (hasCaptions ? Row + Gap : 0);
         var hasKeys = p.Events.Any(e => e is KeyEvent);
         foreach (var e in p.Events.OfType<KeyEvent>()) items.Add(new(e, new Rect(X(e.Start), keyTop, Math.Max(6, e.Duration.TotalSeconds * Scale), Row - 3)));
-        var voiceTop = keyTop + (hasKeys ? Row + Gap : 0);
+        var cameraTop = keyTop + (hasKeys ? Row + Gap : 0);
+        var hasCamera = p.Events.Any(e => e is CameraEvent);
+        foreach (var e in p.Events.OfType<CameraEvent>()) items.Add(new(e, new Rect(X(e.Start), cameraTop, Math.Max(6, e.Duration.TotalSeconds * Scale), Row - 3)));
+        var voiceTop = cameraTop + (hasCamera ? Row + Gap : 0);
         var zoomTop = voiceTop + (p.Events.Any(e => e is VoiceoverEvent) ? Row + Gap : 0);
         foreach (var e in p.Events.OfType<VoiceoverEvent>()) items.Add(new(e, Box(e, voiceTop, 0)));
         Rect Box(EditorEvent e, double top, int lane) => new(X(e.Start), top + lane * Row, Math.Max(6, e.Duration.TotalSeconds * Scale), Row - 3);
@@ -123,7 +126,7 @@ internal sealed class TimelineView : Control
         var (items, video, captionTop, zoomTop, noteTop, bottom) = Arrange();
         c.FillRectangle(Back, new Rect(Bounds.Size));
         void Name(string s, double y) => c.DrawText(Write(s, 12, AppTheme.Text3), new Point(14, y));
-        Name("Video", video + 14); if (p.Events.Any(e => e is MarkerEvent)) Name("Markers", Ruler + 2); if (p.Events.Any(e => e is ZoomEvent)) Name("Zoom", zoomTop + 3); if (p.Events.Any(e => e is AnnotationEvent)) Name("Markup", noteTop + 3); if (p.Events.Any(e => e is CaptionEvent)) Name("Captions", captionTop + 3); if (p.Events.Any(e => e is KeyEvent)) Name("Keys", captionTop + (p.Events.Any(e => e is CaptionEvent) ? Row + Gap : 0) + 3); if (p.Events.Any(e => e is VoiceoverEvent)) Name("New takes", zoomTop - Row - Gap + 3);
+        Name("Video", video + 14); if (p.Events.Any(e => e is MarkerEvent)) Name("Markers", Ruler + 2); if (p.Events.Any(e => e is ZoomEvent)) Name("Zoom", zoomTop + 3); if (p.Events.Any(e => e is AnnotationEvent)) Name("Markup", noteTop + 3); if (p.Events.Any(e => e is CaptionEvent)) Name("Captions", captionTop + 3); if (p.Events.Any(e => e is KeyEvent)) Name("Keys", captionTop + (p.Events.Any(e => e is CaptionEvent) ? Row + Gap : 0) + 3); if (p.Events.Any(e => e is CameraEvent)) Name("Camera", captionTop + (p.Events.Any(e => e is CaptionEvent) ? Row + Gap : 0) + (p.Events.Any(e => e is KeyEvent) ? Row + Gap : 0) + 3); if (p.Events.Any(e => e is VoiceoverEvent)) Name("New takes", zoomTop - Row - Gap + 3);
         for (var i = 0; i < p.AudioTracks.Count; i++) Name(p.AudioTracks[i].Kind == AudioKind.System ? "Computer" : "Mic", video + Video + Gap + i * (Sound + Gap) + 9);
 
         using var clip = c.PushClip(new Rect(Label - 7, 0, Math.Max(0, width - Label + 7), Math.Max(bottom, Bounds.Height)));
@@ -178,10 +181,12 @@ internal sealed class TimelineView : Control
                 continue;
             }
             var colour = e is AnnotationEvent a && Color.TryParse(a.Color, out var col) && a.Color != "#111111" ? col : (Color?)null;
-            var brush = colour is { } m ? new SolidColorBrush(m, 0.28) : e is AnnotationEvent ? CaptionBrush : e is VoiceoverEvent ? TakeBrush : e is KeyEvent ? CaptionBrush : e is CaptionEvent k2 ? (Timeline.IsRemoved(p, k2.Start + k2.Duration / 2) ? Lane : CaptionBrush) : ZoomBrush;
+            var brush = colour is { } m ? new SolidColorBrush(m, 0.28) : e is AnnotationEvent ? CaptionBrush : e is VoiceoverEvent ? TakeBrush : e is KeyEvent or CameraEvent ? CaptionBrush : e is CaptionEvent k2 ? (Timeline.IsRemoved(p, k2.Start + k2.Duration / 2) ? Lane : CaptionBrush) : ZoomBrush;
             var edge = outline ?? (colour is { } m2 ? new Pen(new SolidColorBrush(m2, 0.8), 1) : e is ZoomEvent ? new Pen(ZoomEdge, 1) : null);
             c.DrawRectangle(brush, edge, b, 4, 4);
-            var text = e is AnnotationEvent n ? (n.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Mask => "Cover", var other => other.ToString() }) + (n.Text is { Length: > 0 } ? ": " + n.Text.ReplaceLineEndings(" ") : "") : e is ZoomEvent z ? $"{z.Scale:0.0}×{(z.Automatic ? " auto" : "")}" : e is VoiceoverEvent ? "New take" : e is KeyEvent key ? key.Keys : e is CaptionEvent said ? said.Text.ReplaceLineEndings(" ") : "";
+            var text = e is AnnotationEvent { IsRedaction: true, Text: { Length: > 0 } found } ? "Cover · " + found switch { "Email address" => "email", "Phone number" => "phone", "Card number" => "card", _ => "text" }
+                : e is CameraEvent ce ? (ce.Hidden ? "Camera hidden" : "Camera large")
+                : e is AnnotationEvent n ? (n.Shape switch { AnnotationShape.Rectangle => "Box", AnnotationShape.Mask => "Cover", var other => other.ToString() }) + (n.Text is { Length: > 0 } ? ": " + n.Text.ReplaceLineEndings(" ") : "") : e is ZoomEvent z ? $"{z.Scale:0.0}×{(z.Automatic ? " auto" : "")}" : e is VoiceoverEvent ? "New take" : e is KeyEvent key ? key.Keys : e is CaptionEvent said ? said.Text.ReplaceLineEndings(" ") : "";
             if (b.Width > 30) using (c.PushClip(b.Deflate(2))) c.DrawText(Write(text, 11, e is CaptionEvent ? AppTheme.Text2 : AppTheme.Text), new Point(b.X + 6, b.Y + 3));
         }
         var px = X(Position);

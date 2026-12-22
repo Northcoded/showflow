@@ -57,6 +57,8 @@ public static partial class CameraFeed
 
     public static async Task<IReadOnlyList<CameraDevice>> ListAsync()
     {
+        // For trying the camera features on machines without one (tests, screenshots).
+        if (Environment.GetEnvironmentVariable("SHOWFLOW_TEST_CAMERA") == "1") return [new CameraDevice("test:", "Test camera")];
         try
         {
             if (OperatingSystem.IsWindows()) return ParseDirectShow(await FFmpeg.DescribeAsync("-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"));

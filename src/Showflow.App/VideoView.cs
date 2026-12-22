@@ -142,6 +142,8 @@ internal sealed class VideoView : Control
         var at = ToRecording(screen);
         a.Pointer.Capture(this); a.Handled = true;
         if (Tool is not null) { _dragFrom = _drawEnd = Clamp(at); _drawing = new Rect(); return; }
+        // The camera bubble can be dragged anywhere on the picture (unless markup is selected under it).
+        if (SelectedEvent is not AnnotationEvent && Bubble() is { } bubble && bubble.Contains(screen)) { _cameraGrab = screen - bubble.Center; return; }
         var current = SelectedEvent;
         var handles = Handles(current);
         _handle = current is ZoomEvent || current?.IsActiveAt(ShownTime) == true ? Array.FindIndex(handles, h => Point.Distance(ToScreen(h.X, h.Y), screen) < 11) : -1;
@@ -165,8 +167,22 @@ internal sealed class VideoView : Control
         return Point.Distance(p, new(e.X + t * d.X, e.Y + t * d.Y)) < 0.02;
     }
 
+    /// <summary>Where the camera bubble is drawn on this view, if it shows now.</summary>
+    private Rect? Bubble()
+    {
+        var r = Picture();
+        return r.Width > 0 && _frame is not null && CameraFeed.Place(_edit.Current, r.X, r.Y, r.Width, r.Height, ShownTime) is { } b ? new Rect(b.Left, b.Top, b.Width, b.Height) : null;
+    }
+    private Point? _cameraGrab;
+
     protected override void OnPointerMoved(PointerEventArgs a)
     {
+        if (_cameraGrab is { } grab && _edit.Current.Camera is { } cam)
+        {
+            var r = Picture(); var c = a.GetPosition(this) - grab;
+            _edit.Apply(_edit.Current with { Camera = cam with { X = Math.Clamp((c.X - r.X) / r.Width, 0, 1), Y = Math.Clamp((c.Y - r.Y) / r.Height, 0, 1) } }, "camera-move");
+            return;
+        }
         base.OnPointerMoved(a);
         if (_dragFrom is not { } from) return;
         var at = ToRecording(a.GetPosition(this));
@@ -203,6 +219,7 @@ internal sealed class VideoView : Control
 
     protected override void OnPointerReleased(PointerReleasedEventArgs a)
     {
+        if (_cameraGrab is not null) { _cameraGrab = null; _edit.EndMerge(); a.Pointer.Capture(null); base.OnPointerReleased(a); return; }
         base.OnPointerReleased(a);
         if (_drawing is not null && _dragFrom is { } from && Tool is { } tool) { _drawing = null; _dragFrom = null; Drawn?.Invoke(tool, from, _drawEnd); }
         _dragFrom = null; _drawing = null; _dragged = null; _handle = -1;
