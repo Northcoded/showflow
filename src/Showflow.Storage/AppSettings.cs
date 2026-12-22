@@ -36,6 +36,11 @@ public sealed record AppSettings
     /// <summary>"Screen", "Window" or "Region".</summary>
     public string CaptureKind { get; init; } = "Screen";
     /// <summary>The last region drawn, as fractions of its screen; width 0 when none yet.</summary>
+    /// <summary>The webcam to record, by id; empty for none.</summary>
+    public string Camera { get; init; } = "";
+    public Showflow.Core.CameraShape CameraShape { get; init; }
+    public Showflow.Core.CameraSize CameraSize { get; init; } = Showflow.Core.CameraSize.Medium;
+    public Showflow.Core.Corner CameraCorner { get; init; }
     public double AreaX { get; init; }
     public double AreaY { get; init; }
     public double AreaWidth { get; init; }

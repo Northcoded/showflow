@@ -5,6 +5,7 @@ using static Showflow.Media.FFmpeg;
 
 namespace Showflow.Media.Playback;
 
+/// <summary>A frame; with a camera, its picture is under the screen picture in <see cref="Pixels"/> (see <see cref="CameraFeed"/>).</summary>
 public sealed record PreviewFrame(byte[] Pixels, int Width, int Height, TimeSpan Time);
 
 /// <summary>
@@ -101,14 +102,14 @@ public sealed class PreviewPlayer : IAsyncDisposable
             lock (_seekLock) { if (_wanted is not { } w) return; t = w; _wanted = null; }
             try
             {
-                if (await Frames.GrabAsync(_file, t, _width, _height, _project.Duration, _closed.Token) is { } raw && !IsPlaying)
+                if (await Frames.GrabAsync(_project, _file, t, _width, _height, _closed.Token) is { } raw && !IsPlaying)
                     FrameReady?.Invoke(new(raw, _width, _height, t));
                 // Once the scrubbing stops, the same moment at full size: zoomed-in views then look exactly like the export.
                 bool settled; lock (_seekLock) settled = _wanted is null;
                 if (settled && !IsPlaying && _project.Height > _height)
                 {
                     var (fw, fh) = FullSize;
-                    if (await Frames.GrabAsync(_file, t, fw, fh, _project.Duration, _closed.Token) is { } sharp && !IsPlaying)
+                    if (await Frames.GrabAsync(_project, _file, t, fw, fh, _closed.Token) is { } sharp && !IsPlaying)
                     {
                         lock (_seekLock) settled = _wanted is null;
                         if (settled) FrameReady?.Invoke(new(sharp, fw, fh, t));
@@ -226,8 +227,8 @@ public sealed class PreviewPlayer : IAsyncDisposable
 
     private Process StartPictures(Section s)
     {
-        var p = Start(["-loglevel", "error", "-ss", N(s.From), "-i", _file, "-map", "0:v:0", "-an",
-            "-vf", $"setpts=PTS/{N(s.ClipSpeed * Rate)},fps={N(_fps)}:start_time=0,tpad=stop=-1:stop_mode=clone,scale={_playWidth}:{_playHeight}:flags=bicubic",
+        var p = Start(["-loglevel", "error", "-ss", N(s.From), "-i", _file, "-an",
+            .. CameraFeed.PictureArgs(_project, $"setpts=PTS/{N(s.ClipSpeed * Rate)},fps={N(_fps)}:start_time=0,tpad=stop=-1:stop_mode=clone", _playWidth, _playHeight),
             "-t", N(s.Length), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], output: true);
         _ = p.StandardError.ReadToEndAsync(CancellationToken.None);
         return p;
@@ -247,7 +248,7 @@ public sealed class PreviewPlayer : IAsyncDisposable
                 await using (ct.Register(p => Kill((Process)p!), current))
                     for (var i = 0; ; i++)
                     {
-                        var raw = new byte[_playWidth * _playHeight * 4];
+                        var raw = new byte[CameraFeed.FrameBytes(_project, _playWidth, _playHeight)];
                         if (!await ReadFrameAsync(current.StandardOutput.BaseStream, raw, ct)) break;
                         await output.WriteAsync((s.At + i / _fps, new(raw, _playWidth, _playHeight, s.From + TimeSpan.FromSeconds(i * s.ClipSpeed * Rate / _fps))), ct);
                     }

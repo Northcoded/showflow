@@ -21,7 +21,8 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
     public CameraView ViewAt(TimeSpan t) => Camera.At(_events, t, cursor);
 
     /// <summary>True when the recorded frame can be used exactly as it is.</summary>
-    public bool IsUntouched(TimeSpan t) => project.Frame.IsPlain && ViewAt(t).IsFull && !_events.Any(e => Visible(e, t)) && PointerAt(t) is null;
+    public bool IsUntouched(TimeSpan t) => !CameraFeed.Has(project) && Untouched(t);
+    private bool Untouched(TimeSpan t) => project.Frame.IsPlain && ViewAt(t).IsFull && !_events.Any(e => Visible(e, t)) && PointerAt(t) is null;
 
     /// <summary>The redrawn pointer at a moment, or null when there is none to draw.</summary>
     public Pointer.State? PointerAt(TimeSpan t) => project.PointerRedrawn && cursor is { Count: > 0 } ? Pointer.At(cursor, project.Pointer, t.TotalSeconds, _clicks) : null;
@@ -39,9 +40,16 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
     /// Draws the finished picture at width × height: the background and frame if there are any, and the recording
     /// with its zoom, markup and pointer inside.
     /// </summary>
-    public void Draw(SKCanvas canvas, SKBitmap source, int width, int height, TimeSpan t, bool ignoreZoom = false, Guid? withoutFade = null, bool plain = false)
+    public void Draw(SKCanvas canvas, SKBitmap source, int width, int height, TimeSpan t, bool ignoreZoom = false, Guid? withoutFade = null, bool plain = false, SKBitmap? camera = null)
     {
-        if (project.Frame.IsPlain || plain) { DrawContent(canvas, source, width, height, t, ignoreZoom, withoutFade); DrawCaptions(canvas, width, height, t); return; }
+        if (project.Frame.IsPlain || plain)
+        {
+            DrawContent(canvas, source, width, height, t, ignoreZoom, withoutFade);
+            // Guide screenshots ("plain") leave the camera out: they show the steps.
+            if (!plain && camera is not null && CameraFeed.Place(project, 0, 0, width, height, t) is { } spot) CameraFeed.Draw(canvas, project, camera, spot);
+            DrawCaptions(canvas, width, height, t);
+            return;
+        }
         var box = Framing.Content(project, width, height);
         DrawBackdrop(canvas, width, height);
         var rect = SKRect.Create((float)box.X, (float)box.Y, (float)box.Width, (float)box.Height);
@@ -56,6 +64,7 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         canvas.Translate(rect.Left, rect.Top);
         DrawContent(canvas, source, Math.Max(1, (int)Math.Round(box.Width)), Math.Max(1, (int)Math.Round(box.Height)), t, ignoreZoom, withoutFade);
         canvas.Restore();
+        if (camera is not null && CameraFeed.Place(project, box.X, box.Y, box.Width, box.Height, t) is { } bubble) CameraFeed.Draw(canvas, project, camera, bubble);
         DrawCaptions(canvas, width, height, t);
     }
 

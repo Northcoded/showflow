@@ -121,6 +121,37 @@ public static class SelfTest
                     store.Delete(q.Id);
                 }
 
+            // A camera (a moving test picture standing in for a webcam): recorded beside the screen, drawn as a bubble.
+            if (sources.FirstOrDefault(x => x.Kind == SourceKind.Monitor) is { } screen2)
+                using (var cam = new Recorder(store))
+                {
+                    await cam.StartAsync(new RecordingOptions(screen2) { Camera = new CameraDevice("test:", "Test camera") });
+                    await Task.Delay(2500);
+                    var q = await cam.StopAsync();
+                    Say($"      camera: {(q.Camera is null ? "none" : $"aspect {q.Camera.Aspect:0.00}")}, {q.Duration.TotalSeconds:0.0} s");
+                    Check(q.Camera is not null && Math.Abs(q.Camera.Aspect - 4 / 3.0) < 0.02, "the camera is recorded beside the screen");
+                    if (q.Camera is not null)
+                    {
+                        var png = await Exporter.ScreenshotAsync(q, store.MediaPath(q)!, null, TimeSpan.FromSeconds(1));
+                        using var shot = SKBitmap.Decode(png);
+                        var spot = CameraFeed.Place(q, 0, 0, shot.Width, shot.Height, TimeSpan.FromSeconds(1))!.Value;
+                        // testsrc2 is brightly coloured; the screen behind the bubble here is not.
+                        var colourful = 0;
+                        for (var y = (int)spot.Top + 4; y < spot.Bottom - 4; y += 3)
+                            for (var x = (int)spot.Left + 4; x < spot.Right - 4; x += 3)
+                            { var c = shot.GetPixel(x, y); if (Math.Max(c.Red, Math.Max(c.Green, c.Blue)) - Math.Min(c.Red, Math.Min(c.Green, c.Blue)) > 80) colourful++; }
+                        Say($"      bubble at {spot.Left:0},{spot.Top:0} {spot.Width:0} px, {colourful} colourful samples");
+                        Check(colourful > 100, "the camera bubble shows in the exported picture");
+                        var hidden = q with { Events = [.. q.Events, new CameraEvent { Start = TimeSpan.Zero, Duration = q.Duration }] };
+                        Check(CameraFeed.Place(hidden, 0, 0, 1920, 1080, TimeSpan.FromSeconds(1)) is null, "the bubble can be hidden for a stretch");
+                        var clip = Path.Combine(folder, "camera.mp4");
+                        await Exporter.ExportAsync(q, store.MediaPath(q)!, null, clip);
+                        var camInfo = await FFmpeg.ProbeAsync(clip);
+                        Check(camInfo.HasVideo && Math.Abs((camInfo.Duration - q.Duration).TotalSeconds) < 0.5, "a recording with a camera exports at full length");
+                    }
+                    store.Delete(q.Id);
+                }
+
             // A nearly still screen: one new frame every four seconds must still give a full-length, steady video.
             using (var still = new Recorder(store) { TestSource = "color=c=red:s=641x361:r=1/4,realtime" })
             {

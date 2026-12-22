@@ -41,6 +41,28 @@ internal sealed class HomeView : UserControl
     private string? _client;
     private bool _starting;
     private readonly MicMeter _meter;
+    private readonly RowPicker<CameraDevice> _camera;
+    private readonly ToggleSwitch _cameraOn = Switch("Record the camera");
+    private readonly StackPanel _cameraOptions;
+
+    private void SaveCamera() => AppSettings.Change(x => x with { Camera = _cameraOn.IsChecked == true ? _camera.Selected?.Id ?? "" : "" });
+
+    /// <summary>A label and a row of small choices, one lit.</summary>
+    private static Control Choice<T>(string label, (T Value, string Text)[] options, T current, Action<T> changed) where T : notnull
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+        var buttons = new List<Button>();
+        foreach (var (value, text) in options)
+        {
+            var b = new Button { Content = text, Classes = { "tab", "small" }, MinWidth = 36, HorizontalContentAlignment = HorizontalAlignment.Center };
+            b.Classes.Set("on", Equals(value, current));
+            b.Click += (_, _) => { foreach (var o in buttons) o.Classes.Set("on", o == b); changed(value); };
+            buttons.Add(b); row.Children.Add(b);
+        }
+        var d = new DockPanel { Children = { new TextBlock { Text = label, Width = 58, FontSize = 13, Foreground = Ui.Dim, VerticalAlignment = VerticalAlignment.Center }, new Border { Classes = { "track" }, Child = row, HorizontalAlignment = HorizontalAlignment.Left } } };
+        DockPanel.SetDock(d.Children[0], Dock.Left);
+        return d;
+    }
     private readonly TextBlock _micNote;
     private readonly DispatcherTimer _levelTimer;
     private MicLevel? _level;
@@ -85,7 +107,19 @@ internal sealed class HomeView : UserControl
         var micLine = new DockPanel { Children = { _micOn, _meter, _mic } };
         DockPanel.SetDock(_micOn, Dock.Right); DockPanel.SetDock(_meter, Dock.Right);
         var micRow = new StackPanel { Children = { micLine, _micNote } };
-        var devices = Group(_source, micRow, WithSwitch(_system, _systemOn));
+        // The camera, as designed: a fourth row, and its bubble's shape, size and corner when it's on.
+        _camera = new RowPicker<CameraDevice>(Icons.Camera, "Camera", c => c.Name) { Tall = true };
+        _camera.Changed += _ => SaveCamera(); _cameraOn.IsCheckedChanged += (_, _) => { _camera.Dimmed = _cameraOn.IsChecked != true; _cameraOptions.IsVisible = _cameraOn.IsChecked == true; SaveCamera(); };
+        _cameraOptions = new StackPanel { Spacing = 8, Margin = new Thickness(46, 0, 12, 10), IsVisible = false,
+            Children =
+            {
+                Choice("Shape", [(CameraShape.Circle, "Circle"), (CameraShape.Rounded, "Rounded")], s.CameraShape, v => AppSettings.Change(x => x with { CameraShape = v })),
+                Choice("Size", [(CameraSize.Small, "S"), (CameraSize.Medium, "M"), (CameraSize.Large, "L")], s.CameraSize, v => AppSettings.Change(x => x with { CameraSize = v })),
+                Choice("Corner", [(Corner.TopLeft, "↖"), (Corner.TopRight, "↗"), (Corner.BottomLeft, "↙"), (Corner.BottomRight, "↘")], s.CameraCorner, v => AppSettings.Change(x => x with { CameraCorner = v })),
+                new TextBlock { Text = "The bubble is recorded separately, so you can move, resize or hide it later in the editor.", FontSize = 12, Foreground = Ui.Faint, TextWrapping = TextWrapping.Wrap },
+            } };
+        var cameraRow = new StackPanel { Children = { WithSwitch(_camera, _cameraOn), _cameraOptions } };
+        var devices = Group(_source, micRow, WithSwitch(_system, _systemOn), cameraRow);
         _micOn.IsCheckedChanged += (_, _) => Listen();
         _mic.Changed += _ => Listen();
         AttachedToVisualTree += (_, _) => Listen();
@@ -268,6 +302,11 @@ internal sealed class HomeView : UserControl
         _systemOn.IsChecked = outs.Count > 0 && s.SystemAudio is { Length: > 0 };
         _micOn.IsEnabled = mics.Count > 0; _systemOn.IsEnabled = outs.Count > 0;
         Listen();
+        var cameras = await CameraFeed.ListAsync();
+        _camera.Items = cameras; _camera.Empty = "No camera found";
+        if (_camera.Selected is null || !cameras.Contains(_camera.Selected)) _camera.Selected = cameras.FirstOrDefault(c => c.Id == s.Camera) ?? cameras.FirstOrDefault();
+        _cameraOn.IsChecked = cameras.Count > 0 && s.Camera is { Length: > 0 }; _cameraOn.IsEnabled = cameras.Count > 0;
+        _camera.Dimmed = _cameraOn.IsChecked != true; _cameraOptions.IsVisible = _cameraOn.IsChecked == true;
     }
 
     /// <summary>Starts recording with what's chosen here, as Start recording does: from the shortcut in any app.</summary>
@@ -294,7 +333,9 @@ internal sealed class HomeView : UserControl
         {
             await _main.RecordAsync(new RecordingOptions(source)
             {
-                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Shortcuts = s.NoteShortcuts, Area = area, Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
+                Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Shortcuts = s.NoteShortcuts, Area = area,
+                Camera = _cameraOn.IsChecked == true ? _camera.Selected : null, CameraStyle = new CameraStyle { Shape = s.CameraShape, Size = s.CameraSize, Corner = s.CameraCorner },
+                Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
             });
         }
         finally { _starting = false; Listen(); }

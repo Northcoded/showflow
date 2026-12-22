@@ -161,18 +161,18 @@ public static class Exporter
             {
                 foreach (var (clip, frames) in sections)
                 {
-                    using var decoder = Decode(source, clip, frames, p.Width, p.Height, fps);
+                    using var decoder = Decode(p, source, clip, frames, p.Width, p.Height, fps);
                     await using var kill = ct.Register(() => Kill(decoder));
                     var errors = decoder.StandardError.ReadToEndAsync(CancellationToken.None);
                     byte[]? last = null;
                     for (var i = 0; i < frames; i++)
                     {
-                        var raw = new byte[p.Width * p.Height * 4];
+                        var raw = new byte[CameraFeed.FrameBytes(p, p.Width, p.Height)];
                         if (!await ReadFrameAsync(decoder.StandardOutput.BaseStream, raw, ct))
                             raw = last ?? throw new MediaException("The recording could not be read: " + Summary(await errors));
                         last = raw;
                         var t = clip.Start + TimeSpan.FromSeconds(i * clip.Speed / fps);
-                        await queue.Writer.WriteAsync(Task.Run(() => Compose(compositor, raw, p.Width, p.Height, width, height, t), ct), ct);
+                        await queue.Writer.WriteAsync(Task.Run(() => Compose(compositor, p, raw, p.Width, p.Height, width, height, t), ct), ct);
                     }
                     Kill(decoder);
                 }
@@ -193,21 +193,22 @@ public static class Exporter
         finally { stop.Cancel(); await reader; }
     }
 
-    private static Process Decode(string source, Clip clip, int frames, int width, int height, double fps) => Start([
-        "-loglevel", "error", "-ss", N(clip.Start), "-i", source, "-map", "0:v:0", "-an",
-        "-vf", $"setpts=PTS/{N(clip.Speed)},fps={N(fps)}:start_time=0,tpad=stop=-1:stop_mode=clone,scale={width}:{height}:flags=bicubic",
+    private static Process Decode(RecordingProject p, string source, Clip clip, int frames, int width, int height, double fps) => Start([
+        "-loglevel", "error", "-ss", N(clip.Start), "-i", source, "-an",
+        .. CameraFeed.PictureArgs(p, $"setpts=PTS/{N(clip.Speed)},fps={N(fps)}:start_time=0,tpad=stop=-1:stop_mode=clone", width, height),
         "-frames:v", frames.ToString(), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], output: true);
 
-    private static unsafe byte[] Compose(Compositor c, byte[] raw, int sw, int sh, int width, int height, TimeSpan t)
+    private static unsafe byte[] Compose(Compositor c, RecordingProject p, byte[] raw, int sw, int sh, int width, int height, TimeSpan t)
     {
         if (sw == width && sh == height && c.IsUntouched(t)) return raw;
+        using var camera = CameraFeed.Picture(p, raw, sw, sh);
         var result = new byte[width * height * 4];
         fixed (byte* from = raw) fixed (byte* to = result)
         {
             using var bitmap = new SKBitmap();
             bitmap.InstallPixels(new SKImageInfo(sw, sh, SKColorType.Bgra8888, SKAlphaType.Opaque), (nint)from);
             using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque), (nint)to, width * 4);
-            c.Draw(surface.Canvas, bitmap, width, height, t);
+            c.Draw(surface.Canvas, bitmap, width, height, t, camera: camera);
             surface.Canvas.Flush();
         }
         return result;
@@ -219,12 +220,14 @@ public static class Exporter
     /// </summary>
     public static async Task<byte[]> ScreenshotAsync(RecordingProject p, string source, IReadOnlyList<CursorSample>? cursor, TimeSpan t, bool ignoreZoom = false, CancellationToken ct = default, bool plain = false)
     {
-        var raw = await Frames.GrabAsync(source, t, p.Width, p.Height, p.Duration, ct) ?? throw new MediaException("There is no picture at that time.");
+        var raw = await (plain ? Frames.GrabAsync(source, t, p.Width, p.Height, p.Duration, ct) : Frames.GrabAsync(p, source, t, p.Width, p.Height, ct))
+            ?? throw new MediaException("There is no picture at that time.");
         using var bitmap = new SKBitmap(new SKImageInfo(p.Width, p.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
-        System.Runtime.InteropServices.Marshal.Copy(raw, 0, bitmap.GetPixels(), raw.Length);
+        System.Runtime.InteropServices.Marshal.Copy(raw, 0, bitmap.GetPixels(), Math.Min(raw.Length, bitmap.ByteCount));
+        using var camera = plain ? null : CameraFeed.Picture(p, raw, p.Width, p.Height);
         var (w, h) = plain ? (p.Width, p.Height) : Framing.Size(p, p.Height);
         using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque));
-        new Compositor(p, cursor, PointerArt.Load(Path.GetDirectoryName(Path.GetFullPath(source))!)).Draw(surface.Canvas, bitmap, w, h, t, ignoreZoom, plain: plain);
+        new Compositor(p, cursor, PointerArt.Load(Path.GetDirectoryName(Path.GetFullPath(source))!)).Draw(surface.Canvas, bitmap, w, h, t, ignoreZoom, plain: plain, camera: camera);
         using var image = surface.Snapshot();
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
@@ -234,6 +237,23 @@ public static class Exporter
 public static class Frames
 {
     /// <summary>Exactly one decoded frame (BGRA). Near the very end it steps back to the last frame there is.</summary>
+    /// <summary>One frame with the camera picture under it, when the recording has one (see <see cref="CameraFeed"/>).</summary>
+    public static async Task<byte[]?> GrabAsync(RecordingProject p, string source, TimeSpan t, int width, int height, CancellationToken ct = default)
+    {
+        if (!CameraFeed.Has(p)) return await GrabAsync(source, t, width, height, p.Duration, ct);
+        if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+        foreach (var back in new[] { 0, 0.1, 0.5, 2 })
+        {
+            var at = t - TimeSpan.FromSeconds(back);
+            if (at < TimeSpan.Zero) at = TimeSpan.Zero;
+            var raw = await RunAsync(["-ss", N(at), "-i", source, .. CameraFeed.PictureArgs(p, "tpad=stop=-1:stop_mode=clone", width, height), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], ct);
+            if (raw.Length >= CameraFeed.FrameBytes(p, width, height)) return raw;
+            if (raw.Length >= width * height * 4) return raw; // the camera had nothing yet: the screen alone
+            if (at == TimeSpan.Zero) break;
+        }
+        return null;
+    }
+
     public static async Task<byte[]?> GrabAsync(string source, TimeSpan t, int width, int height, TimeSpan duration, CancellationToken ct = default)
     {
         if (t < TimeSpan.Zero) t = TimeSpan.Zero;

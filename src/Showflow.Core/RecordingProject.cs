@@ -42,6 +42,8 @@ public sealed record RecordingProject
     public PointerStyle Pointer { get; init; } = new();
     /// <summary>A background around the recording, rounded corners, a shadow, and the video's shape.</summary>
     public FrameStyle Frame { get; init; } = new();
+    /// <summary>The webcam, recorded as the recording's second picture; null when none was recorded.</summary>
+    public CameraStyle? Camera { get; init; }
     /// <summary>How tall the pointer was on screen, in recording pixels (32 at 100% display scaling).</summary>
     public double PointerPixels { get; init; } = 32;
     /// <summary>Draws the captions into the picture, in the preview and in the exported video.</summary>
@@ -92,6 +94,7 @@ public sealed record ExportSettings
 [JsonDerivedType(typeof(CaptionEvent), "caption")]
 [JsonDerivedType(typeof(VoiceoverEvent), "voiceover")]
 [JsonDerivedType(typeof(KeyEvent), "key")]
+[JsonDerivedType(typeof(CameraEvent), "camera")]
 public abstract record EditorEvent
 {
     public Guid Id { get; init; } = Guid.NewGuid();
@@ -214,6 +217,36 @@ public sealed record KeyEvent : EditorEvent
 
 public enum BoxStyle { Outline, Tinted, Highlight }
 /// <summary>A box's place at a moment. W and H, when set, make it larger there: where following it was unsure, it covers both guesses.</summary>
+public enum CameraShape { Circle, Rounded }
+public enum CameraSize { Small, Medium, Large }
+public enum Corner { BottomRight, BottomLeft, TopRight, TopLeft }
+
+/// <summary>
+/// How the webcam bubble looks. It's recorded separately, so all of this can change afterwards. X and Y, when set,
+/// place its centre (0–1 of the picture) where it was dragged; otherwise it sits in <see cref="Corner"/>.
+/// </summary>
+public sealed record CameraStyle
+{
+    public bool Show { get; init; } = true;
+    public CameraShape Shape { get; init; } = CameraShape.Circle;
+    public CameraSize Size { get; init; } = CameraSize.Medium;
+    public Corner Corner { get; init; } = Corner.BottomRight;
+    public double? X { get; init; }
+    public double? Y { get; init; }
+    /// <summary>The camera picture's width ÷ height.</summary>
+    public double Aspect { get; init; } = 16 / 9.0;
+    /// <summary>The bubble's height as a share of the picture's height.</summary>
+    public static double HeightOf(CameraSize s) => s switch { CameraSize.Small => 0.18, CameraSize.Large => 0.34, _ => 0.25 };
+}
+
+/// <summary>A stretch of the timeline where the camera bubble is hidden, or shown larger.</summary>
+public sealed record CameraEvent : EditorEvent
+{
+    public bool Hidden { get; init; } = true;
+    /// <summary>When not hidden: the size for this stretch.</summary>
+    public CameraSize Size { get; init; } = CameraSize.Large;
+}
+
 public sealed record PathPoint(double T, double X, double Y, double W = 0, double H = 0);
 
 /// <summary>Numbered steps count themselves in timeline order, so deleting or moving one renumbers the rest.</summary>

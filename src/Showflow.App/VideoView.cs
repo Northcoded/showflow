@@ -60,7 +60,8 @@ internal sealed class VideoView : Control
                 using var source = new SKBitmap();
                 source.InstallPixels(new SKImageInfo(f.Width, f.Height, SKColorType.Bgra8888, SKAlphaType.Opaque), (nint)raw);
                 using var surface = SKSurface.Create(new SKImageInfo(ow, oh, SKColorType.Bgra8888, SKAlphaType.Opaque), fb.Address, fb.RowBytes);
-                new Compositor(_edit.Current, _cursor, Pointers).Draw(surface.Canvas, source, ow, oh, f.Time, EditingZoom, Playing ? null : Selected);
+                using var camera = CameraFeed.Picture(_edit.Current, f.Pixels, f.Width, f.Height);
+                new Compositor(_edit.Current, _cursor, Pointers).Draw(surface.Canvas, source, ow, oh, f.Time, EditingZoom, Playing ? null : Selected, camera: camera);
                 surface.Canvas.Flush();
             }
         InvalidateVisual();

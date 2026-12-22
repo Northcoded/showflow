@@ -16,6 +16,9 @@ public sealed record RecordingOptions(CaptureSource Source)
     public PointerMode Pointer { get; init; } = PointerMode.Redrawn;
     /// <summary>Note keyboard shortcuts (only ones with Ctrl, Alt or Win/Super) to show as key badges.</summary>
     public bool Shortcuts { get; init; }
+    /// <summary>The webcam, recorded as a second picture, and how its bubble starts out.</summary>
+    public CameraDevice? Camera { get; init; }
+    public CameraStyle CameraStyle { get; init; } = new();
     /// <summary>Only this part of the screen, when recording a region.</summary>
     public AreaRect? Area { get; init; }
 }
@@ -101,6 +104,14 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
 
     /// <summary>The part of a screen being recorded; null for a whole screen or a window.</summary>
     private AreaRect? Region => _options.Source.Kind == SourceKind.Monitor && _options.Area is { IsWhole: false } a ? a : null;
+
+    /// <summary>The size of the recording's second picture (the camera), if it has one.</summary>
+    internal static async Task<(int W, int H)?> CameraSizeAsync(string media)
+    {
+        var text = await FFmpeg.DescribeAsync("-hide_banner", "-i", media);
+        var videos = System.Text.RegularExpressions.Regex.Matches(text, @"Stream #\d+:\d+[^\n]*Video:[^\n]*?(\d{2,5})x(\d{2,5})");
+        return videos.Count >= 2 ? (int.Parse(videos[1].Groups[1].Value), int.Parse(videos[1].Groups[2].Value)) : null;
+    }
 
     private static string LockPath(LocalProjectStore store, Guid id) => Path.Combine(store.FolderOf(id), "recording.lock");
 
@@ -199,6 +210,8 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             }
             else input.AddRange(["-thread_queue_size", "1024", "-use_wallclock_as_timestamps", "1", "-f", "pulse", "-name", "Showflow", "-sample_rate", "48000", "-channels", t.Channels, "-fragment_size", "3840", "-i", t.Device!.Id]);
 
+        var cameraInput = -1;
+        if (o.Camera is { } cam) { cameraInput = 1 + tracks.Count; input.AddRange(CameraFeed.InputArguments(cam)); }
         if (BeforeCapture is { } hide) await hide();
         // One origin for every track. Gaps at the start are filled with the first frame and with silence.
         _partStart = Now();
@@ -211,6 +224,10 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
             $",fps={fps}:start_time=0,{crop}{fit}{Exporter.ToYuv},format={(o.HighQuality ? "yuv444p" : "yuv420p")}"]);
         for (var i = 0; i < tracks.Count; i++)
             args.AddRange(["-map", $"{i + 1}:a:0", $"-filter:a:{i}", AudioClock(origin), $"-metadata:s:a:{i}", "title=" + tracks[i].Title]);
+        // The camera: the second picture, on the same clock as the screen, at most 720 lines.
+        if (cameraInput > 0)
+            args.AddRange(["-map", $"{cameraInput}:v:0", "-filter:v:1", (o.Camera!.Id.StartsWith("test:", StringComparison.Ordinal) ? "setpts=PTS-STARTPTS" : $"setpts=PTS-{origin}/TB") +
+                $",fps={fps}:start_time=0,scale=-2:'min(720,ih)',format=yuv420p", "-metadata:s:v:1", "title=Camera"]);
         // High quality keeps every pixel's colour (4:4:4): coloured text stays crisp when the camera zooms in.
         // Exports are always 4:2:0, which every player can open.
         args.AddRange(["-c:v", "libx264", "-preset", o.HighQuality ? "veryfast" : "ultrafast", "-crf", o.HighQuality ? "15" : "19", "-g", fps, "-bf", "0", .. Exporter.ColorTags,
@@ -358,7 +375,13 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                     if (_cursor.Samples.Count == 1) File.WriteAllText(Path.Combine(store.FolderOf(_project.Id), "cursor.json"), JsonSerializer.Serialize(_cursor.Samples));
                 }
             }
-            return await FinishAsync(store, _project, remux: false);
+            var finished = await FinishAsync(store, _project, remux: false);
+            if (_options.Camera is not null && store.MediaPath(finished) is { } media && await CameraSizeAsync(media) is var (cw, ch))
+            {
+                finished = finished with { Camera = _options.CameraStyle with { Aspect = (double)cw / ch } };
+                await store.SaveAsync(finished);
+            }
+            return finished;
         }
         finally
         {
