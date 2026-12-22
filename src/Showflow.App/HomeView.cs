@@ -6,6 +6,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Showflow.Core;
 using Showflow.Media;
 using Showflow.Media.Capture;
@@ -38,6 +40,25 @@ internal sealed class HomeView : UserControl
     private IReadOnlyList<RecordingProject> _projects = [];
     private string? _client;
     private bool _starting;
+    private readonly MicMeter _meter;
+    private readonly TextBlock _micNote;
+    private readonly DispatcherTimer _levelTimer;
+    private MicLevel? _level;
+    private string? _listening;
+
+    /// <summary>Listens to the chosen microphone for the meter while home is showing and nothing is recording.</summary>
+    private void Listen()
+    {
+        var mic = _micOn.IsChecked == true && this.IsAttachedToVisualTree() && !_main.Recorder.IsBusy ? _mic.Selected : null;
+        if (mic?.Id == _listening) return;
+        _level?.Dispose(); _level = null; _listening = mic?.Id;
+        _meter.Show(null);
+        _micNote.IsVisible = _micOn.IsChecked != true && _mic.Items.Any();
+        _micNote.Text = "Not recording the microphone."; _micNote.Foreground = Ui.Dim;
+        if (mic is null) { _levelTimer.Stop(); return; }
+        try { _level = new MicLevel(mic); _levelTimer.Start(); }
+        catch (Exception e) when (e is not OutOfMemoryException) { _listening = null; } // a help, never a blocker
+    }
 
     public HomeView(MainWindow main)
     {
@@ -57,7 +78,25 @@ internal sealed class HomeView : UserControl
         _micOn.IsCheckedChanged += (_, _) => { _mic.Dimmed = _micOn.IsChecked != true; SaveAudio(); };
         _systemOn.IsCheckedChanged += (_, _) => { _system.Dimmed = _systemOn.IsChecked != true; SaveAudio(); };
         _mic.Changed += _ => SaveAudio(); _system.Changed += _ => SaveAudio();
-        var devices = Group(_source, WithSwitch(_mic, _micOn), WithSwitch(_system, _systemOn));
+        // The live meter in the microphone row (designed), and a short note under it only when something's off.
+        _meter = new MicMeter { Margin = new Thickness(8, 0) };
+        _micNote = new TextBlock { FontSize = 12, LineHeight = 17, Margin = new Thickness(46, -4, 12, 8), TextWrapping = TextWrapping.Wrap, IsVisible = false };
+        var micLine = new DockPanel { Children = { _micOn, _meter, _mic } };
+        DockPanel.SetDock(_micOn, Dock.Right); DockPanel.SetDock(_meter, Dock.Right);
+        var micRow = new StackPanel { Children = { micLine, _micNote } };
+        var devices = Group(_source, micRow, WithSwitch(_system, _systemOn));
+        _micOn.IsCheckedChanged += (_, _) => Listen();
+        _mic.Changed += _ => Listen();
+        AttachedToVisualTree += (_, _) => Listen();
+        DetachedFromVisualTree += (_, _) => { _level?.Dispose(); _level = null; };
+        _levelTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Normal, (_, _) =>
+        {
+            if (_level is null) return;
+            _meter.Show(_level.Current);
+            var advice = _meter.Advice;
+            _micNote.IsVisible = advice is not null;
+            if (advice is not null) { _micNote.Text = advice; _micNote.Foreground = new SolidColorBrush(Color.Parse("#FFC56B")); }
+        });
 
         var fps = new RowPicker<int>(null, "Frame rate", v => $"{v} fps") { Items = [30, 60, 15], Selected = s.FrameRate, Inline = true };
         fps.Changed += v => AppSettings.Change(x => x with { FrameRate = v });
@@ -247,6 +286,7 @@ internal sealed class HomeView : UserControl
         var system = _systemOn.IsChecked == true ? _system.Selected : null;
         var s = AppSettings.Current;
         _starting = true; Trace.Mark("record pressed");
+        _level?.Dispose(); _level = null; _listening = null; _levelTimer.Stop(); // the bar listens while recording
         try
         {
             await _main.RecordAsync(new RecordingOptions(source)
@@ -254,7 +294,7 @@ internal sealed class HomeView : UserControl
                 Microphone = mic, SystemAudio = system, FrameRate = s.FrameRate, HighQuality = s.HighQuality, Shortcuts = s.NoteShortcuts, Area = area, Pointer = s.HidePointer ? PointerMode.Hidden : s.PointerInVideo ? PointerMode.InVideo : PointerMode.Redrawn
             });
         }
-        finally { _starting = false; }
+        finally { _starting = false; Listen(); }
     }
 
     // ---------------- Recordings ----------------

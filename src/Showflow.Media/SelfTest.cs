@@ -58,6 +58,15 @@ public static class SelfTest
             if (recorder.FallbackReason is { } retried) Say("      note: " + retried);
             Check(p.Duration.TotalSeconds > 4 && Math.Abs((p.Duration - elapsed).TotalSeconds) < 1, $"length matches the timer ({elapsed.TotalSeconds:0.00} s)");
             Check(p.AudioTracks.Count == (mic is null ? 0 : 1) + (system is null ? 0 : 1), "each sound source has its own track");
+            if (mic is not null)
+            {
+                // The level meter hears the microphone (the test rig plays a tone into it).
+                using var level = new MicLevel(mic);
+                double loudest = 0;
+                for (var i = 0; i < 30; i++) { await Task.Delay(100); loudest = Math.Max(loudest, level.Current); }
+                Say($"      microphone level {loudest:0.00}");
+                Check(loudest > MicLevel.Silence * 2, "the level meter hears the microphone");
+            }
             if (CursorTracker.CanRedraw)
             {
                 // The pointer is left out of the picture and drawn by Showflow, sharp at any zoom.

@@ -151,12 +151,15 @@ public sealed class MainWindow : Window
         {
             if (_bar is not null) return; // resuming after a pause
             Trace.Mark("before capture");
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            var go = await Dispatcher.UIThread.InvokeAsync(async () =>
             {
                 WindowState = WindowState.Minimized;
-                _bar = new RecorderBar(this);
+                if (!await Countdown.RunAsync(this, options, AppSettings.Current.Countdown)) return false;
+                _bar = new RecorderBar(this, options);
                 _bar.Show(); Trace.Mark("bar shown");
+                return true;
             });
+            if (!go) throw new OperationCanceledException("Recording was cancelled during the countdown.");
             await Task.Delay(250); // time for the desktop's own animation
         };
         try { await Recorder.StartAsync(options); }
@@ -175,6 +178,15 @@ public sealed class MainWindow : Window
             case RecorderState.Recording or RecorderState.Paused: await StopRecordingAsync(); break;
             case RecorderState.Idle: await _home.StartFromShortcutAsync(); break;
         }
+    }
+
+    /// <summary>Stops and puts the recording in the Trash (restorable), from the bar's menu.</summary>
+    public async Task DiscardRecordingAsync()
+    {
+        var p = await Recorder.StopAsync();
+        Store.MoveToTrash(p.Id);
+        await ShowAfterRecording(null);
+        Toast($"“{p.Title}” is in the Trash.", "Undo", async () => { Store.Restore(p.Id); await _home.RefreshAsync(); });
     }
 
     public async Task StopRecordingAsync() => await ShowAfterRecording(await Recorder.StopAsync());

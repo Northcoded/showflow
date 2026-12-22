@@ -155,3 +155,15 @@ public class MediaTests
         Assert.Equal([(S(0), S(1.75)), (S(6.25), S(10))], found); // the 0.4 s pause between words is kept
     }
 }
+
+public class MicLevelTests
+{
+    [Fact]
+    public void LevelIsOnADecibelScale()
+    {
+        Assert.Equal(0, Showflow.Media.Capture.MicLevel.FromPeak(0));
+        Assert.Equal(1, Showflow.Media.Capture.MicLevel.FromPeak(1), 3);
+        Assert.Equal(0.5, Showflow.Media.Capture.MicLevel.FromPeak(0.001 * Math.Pow(10, 1.5)), 2); // −30 dB is halfway
+        Assert.True(Showflow.Media.Capture.MicLevel.FromPeak(0.003) < Showflow.Media.Capture.MicLevel.Silence); // about −50 dB counts as silence
+    }
+}

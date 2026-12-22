@@ -57,6 +57,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
     private CancellationTokenSource? _watch;
 
     public RecorderState State { get; private set; }
+    public bool IsBusy => State != RecorderState.Idle;
     /// <summary>Recorded time so far, not counting pauses.</summary>
     public TimeSpan Elapsed => State == RecorderState.Recording ? _before + PartElapsed : _before;
     private TimeSpan PartElapsed => TimeSpan.FromMicroseconds(Now() - _partStart);

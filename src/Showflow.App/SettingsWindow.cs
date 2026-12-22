@@ -229,7 +229,8 @@ internal sealed class SettingsWindow : Window
                 Row("Quality", "High keeps small text sharp.", Choose([(true, "High"), (false, "Standard")], s.HighQuality, v => AppSettings.Change(x => x with { HighQuality = v }))),
                 Row("Pointer", "Sharp leaves the pointer out of the picture and draws it fresh: crisp in zooms, and you can resize it, smooth it or hide it afterwards.",
                     Choose([(Media.Capture.PointerMode.Redrawn, "Sharp"), (Media.Capture.PointerMode.InVideo, "In the video"), (Media.Capture.PointerMode.Hidden, "Hidden")], HomeView.PointerSetting(s),
-                        v => AppSettings.Change(x => x with { HidePointer = v == Media.Capture.PointerMode.Hidden, PointerInVideo = v == Media.Capture.PointerMode.InVideo })))),
+                        v => AppSettings.Change(x => x with { HidePointer = v == Media.Capture.PointerMode.Hidden, PointerInVideo = v == Media.Capture.PointerMode.InVideo }))),
+                Row("Countdown", "Time to get ready after you press Start. Esc cancels it.", Choose([(3, "3 seconds"), (5, "5 seconds"), (0, "None")], s.Countdown, v => AppSettings.Change(x => x with { Countdown = v })))),
             Section("Keyboard",
                 Media.Capture.ShortcutReader.Supported
                     ? Row("Show keyboard shortcuts in the video", "Shortcuts like Ctrl+S appear as key badges. Only keys held with Ctrl, Alt or the Windows key are noted, never ordinary typing or passwords.",

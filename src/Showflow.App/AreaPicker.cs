@@ -22,6 +22,14 @@ internal sealed class AreaPicker : Window
     private Point _from; private Rect _start; private string? _grip;
     private readonly TextBlock _size = new() { FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White };
     private readonly StackPanel _tools;
+    private readonly Button _shape;
+    private (int A, int B) _ratio = (0, 0); // 0: free
+
+    private void ShowShape() => _shape.Content = new StackPanel
+    {
+        Orientation = Orientation.Horizontal, Spacing = 6,
+        Children = { new TextBlock { Text = _ratio.A == 0 ? "Free" : $"{_ratio.A}:{_ratio.B}", VerticalAlignment = VerticalAlignment.Center }, Ui.Icon(Icons.Down, 14) },
+    };
     private readonly Canvas _layer = new();
     private readonly Control _shade;
     private const double Grip = 10;
@@ -43,42 +51,64 @@ internal sealed class AreaPicker : Window
 
         var hint = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(230, 20, 20, 24)), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 10),
+            Background = new SolidColorBrush(Color.FromArgb(224, 30, 30, 34)), BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 9),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 28, 0, 0), IsHitTestVisible = false,
             Child = new TextBlock
             {
                 Foreground = Brushes.White, FontSize = 14, TextAlignment = TextAlignment.Center,
-                Text = "Drag to choose what to record · Enter to start · Esc to cancel" +
+                Text = "Drag to draw · drag edges or corners to adjust · Enter start · Esc cancel" +
                        (CaptureSources.IsWayland ? "\nYour desktop will ask which screen next: choose this one." : ""),
             },
         };
-        Button Tool(string text, Action act, bool primary = false)
+        // The toolbar, as designed: the size in real pixels, the shape, whole screen, then Cancel and Start recording.
+        var chip = new SolidColorBrush(Color.Parse("#1E1E22")); var line = new SolidColorBrush(Color.Parse("#34343A"));
+        _size.Padding = new Thickness(0); _size.FontFeatures = Ui.Digits; _size.FontSize = 14;
+        var sizeBox = new Border { Height = 40, Padding = new Thickness(12, 0), CornerRadius = new CornerRadius(10), Background = chip, BorderBrush = line, BorderThickness = new Thickness(1), Child = _size };
+        _size.VerticalAlignment = VerticalAlignment.Center;
+        Button Plain(string text, Action act, double height = 40)
         {
-            var b = new Button { Content = text, Classes = { primary ? "record" : "secondary", "small" } };
+            var b = new Button { Content = text, Height = height, Padding = new Thickness(12, 0), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = new SolidColorBrush(Color.Parse("#D0D0D6")), FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalContentAlignment = VerticalAlignment.Center };
             b.Click += (_, _) => act();
             return b;
         }
+        _shape = new Button { Height = 40, Padding = new Thickness(12, 0, 10, 0), CornerRadius = new CornerRadius(10), Background = chip, BorderBrush = line, BorderThickness = new Thickness(1), Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeight.SemiBold, VerticalContentAlignment = VerticalAlignment.Center };
+        ShowShape();
+        MenuItem Shape(string text, Action pick) { var m = new MenuItem { Header = text }; m.Click += (_, _) => { pick(); ShowShape(); }; return m; }
+        var shapes = new MenuFlyout { Placement = Avalonia.Controls.PlacementMode.Top };
+        foreach (var (label, a, b) in new[] { ("Free", 0, 0), ("16:9", 16, 9), ("4:3", 4, 3), ("1:1", 1, 1), ("9:16", 9, 16) })
+            shapes.Items.Add(Shape(label, () => { _ratio = (a, b); if (a > 0) Ratio(a, b); }));
+        shapes.Items.Add(new Separator());
+        shapes.Items.Add(Shape("Exactly 1920 × 1080 (sharpest in a 1080p video)", () => { _ratio = (16, 9); Fit(1920, 1080); }));
+        if (last is { IsWhole: false } before) shapes.Items.Add(Shape("Same as last time", () => Set(new Rect(before.X * Bounds.Width, before.Y * Bounds.Height, before.Width * Bounds.Width, before.Height * Bounds.Height))));
+        _shape.Flyout = shapes;
+        var whole = Plain("Whole screen", () => Set(new Rect(0, 0, Bounds.Width, Bounds.Height)));
+        var cancel = Plain("Cancel", () => Finish(null), 44); cancel.FontSize = 15;
+        ToolTip.SetTip(cancel, "Esc");
+        var start = new Button
+        {
+            Height = 44, Padding = new Thickness(14, 0, 18, 0), CornerRadius = new CornerRadius(11), BorderThickness = new Thickness(0), Background = new SolidColorBrush(Color.Parse("#E5342A")), Foreground = Brushes.White,
+            FontSize = 15, FontWeight = FontWeight.Bold, VerticalContentAlignment = VerticalAlignment.Center,
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Children = { new Avalonia.Controls.Shapes.Ellipse { Width = 12, Height = 12, Fill = Brushes.White, VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = "Start recording", VerticalAlignment = VerticalAlignment.Center } } },
+        };
+        ToolTip.SetTip(start, "Enter");
+        start.Click += (_, _) => Accept();
         _tools = new StackPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 6,
-            Children =
-            {
-                new Border { Child = _size, VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 0) },
-                Tool("1920 × 1080", () => Fit(1920, 1080)), Tool("16:9", () => Ratio(16, 9)), Tool("Whole screen", () => Set(new Rect(0, 0, Bounds.Width, Bounds.Height))),
-                Tool("Cancel", () => Finish(null)), Tool("Start recording", Accept, primary: true),
-            },
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            Children = { sizeBox, _shape, whole, new Border { Width = 1, Height = 28, Background = new SolidColorBrush(Color.Parse("#3A3A40")), Margin = new Thickness(2, 0) }, cancel, start },
         };
-        var toolbar = new Border { Background = new SolidColorBrush(Color.FromArgb(235, 20, 20, 24)), CornerRadius = new CornerRadius(10), Padding = new Thickness(6), Child = _tools };
+        var toolbar = new Border
+        {
+            Height = 60, Padding = new Thickness(10, 0, 8, 0), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Color.FromArgb(224, 30, 30, 34)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(36, 255, 255, 255)), BorderThickness = new Thickness(1), BoxShadow = BoxShadows.Parse("0 16 40 0 #80000000"), Child = _tools, IsVisible = false,
+        };
+        _tools.VerticalAlignment = VerticalAlignment.Center;
         _layer.Children.Add(toolbar);
         _shade = new Shade(this);
         Content = new Panel { Children = { _shade, _layer, hint } };
-        Opened += (_, _) =>
-        {
-            Set(last is { IsWhole: false } a
-                ? new Rect(a.X * Bounds.Width, a.Y * Bounds.Height, a.Width * Bounds.Width, a.Height * Bounds.Height)
-                : new Rect(Bounds.Width * 0.2, Bounds.Height * 0.2, Bounds.Width * 0.6, Bounds.Height * 0.6));
-            Activate(); Focus();
-        };
+        // Before dragging the whole screen dims and only the hint shows.
+        Opened += (_, _) => { Activate(); Focus(); };
         Closed += (_, _) => _done.TrySetResult(null);
     }
 
@@ -106,6 +136,7 @@ internal sealed class AreaPicker : Window
         _size.Text = $"{pw} × {ph}";
         // The toolbar sits under the box, or inside its bottom when there's no room below.
         var bar = (Control)_layer.Children[0];
+        bar.IsVisible = true;
         bar.Measure(Size.Infinity);
         var x = Math.Clamp(_box.Right - bar.DesiredSize.Width, 8, Math.Max(8, w - bar.DesiredSize.Width - 8));
         var y = _box.Bottom + 10 + bar.DesiredSize.Height < h ? _box.Bottom + 10 : Math.Max(8, _box.Bottom - bar.DesiredSize.Height - 10);
@@ -129,7 +160,7 @@ internal sealed class AreaPicker : Window
 
     private AreaRect Area() => new(_box.X / Bounds.Width, _box.Y / Bounds.Height, _box.Width / Bounds.Width, _box.Height / Bounds.Height);
 
-    private void Accept() { if (_box.Width > 0) Finish(Area()); }
+    private void Accept() { if (_box.Width > 0) Finish(Area()); } // Enter with nothing drawn does nothing
 
     private void Finish(AreaRect? a) { _done.TrySetResult(a); Close(); }
 
@@ -143,6 +174,7 @@ internal sealed class AreaPicker : Window
     {
         var dim = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0));
         double w = size.Width, h = size.Height;
+        if (_box.Width <= 0) { c.FillRectangle(dim, new Rect(size)); return; }
         c.FillRectangle(dim, new Rect(0, 0, w, _box.Top));
         c.FillRectangle(dim, new Rect(0, _box.Bottom, w, h - _box.Bottom));
         c.FillRectangle(dim, new Rect(0, _box.Top, _box.Left, _box.Height));
@@ -191,7 +223,13 @@ internal sealed class AreaPicker : Window
         double l = _start.Left, t = _start.Top, r = _start.Right, b = _start.Bottom;
         switch (_grip)
         {
-            case "new": Set(new Rect(new Point(Math.Min(_from.X, p.X), Math.Min(_from.Y, p.Y)), new Point(Math.Max(_from.X, p.X), Math.Max(_from.Y, p.Y)))); return;
+            case "new":
+                if (_ratio.A > 0) // keep the chosen shape while drawing
+                {
+                    var dw = Math.Abs(p.X - _from.X); var dh = dw * _ratio.B / _ratio.A;
+                    p = new Point(_from.X + Math.Sign(p.X - _from.X + 0.001) * dw, _from.Y + Math.Sign(p.Y - _from.Y + 0.001) * dh);
+                }
+                Set(new Rect(new Point(Math.Min(_from.X, p.X), Math.Min(_from.Y, p.Y)), new Point(Math.Max(_from.X, p.X), Math.Max(_from.Y, p.Y)))); return;
             case "move": Set(new Rect(Math.Clamp(l + d.X, 0, Bounds.Width - _start.Width), Math.Clamp(t + d.Y, 0, Bounds.Height - _start.Height), _start.Width, _start.Height)); return;
         }
         if (_grip.Contains('w')) l = Math.Min(l + d.X, r - 20);
@@ -204,7 +242,7 @@ internal sealed class AreaPicker : Window
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
-        if (_grip == "new" && (_box.Width < 8 || _box.Height < 8)) Set(_start); // a click, not a drag
+        if (_grip == "new" && (_box.Width < 8 || _box.Height < 8)) { if (_start.Width > 0) Set(_start); else { _box = default; ((Control)_layer.Children[0]).IsVisible = false; _shade.InvalidateVisual(); } } // a click, not a drag
         _grip = null;
         e.Pointer.Capture(null);
     }
