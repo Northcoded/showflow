@@ -169,7 +169,7 @@ public sealed class Recorder(LocalProjectStore store) : IDisposable
                         if (_redraw && _wayland.CursorMode != "metadata") _redraw = false; // the desktop put the pointer in the picture after all
                         break;
                     }
-                    catch (NoPictureException e) when (attempt < 3 && (_token is { Length: > 0 } || WaylandHelper.UsesTestSource)) // can be opened again without asking again
+                    catch (NoPictureException e) when (attempt < (WaylandHelper.UsesTestSource ? 5 : 3) && (_token is { Length: > 0 } || WaylandHelper.UsesTestSource)) // can be opened again without asking again
                     {
                         FallbackReason = $"pipewire attempt {attempt}: {e.Message}";
                         _wayland.Dispose(); _wayland = null;

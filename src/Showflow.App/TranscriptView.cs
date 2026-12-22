@@ -24,8 +24,14 @@ internal sealed class TranscriptView : UserControl
     public TranscriptView(EditHistory edit)
     {
         _edit = edit;
-        _empty = Ui.Column(Ui.Text("No transcript yet", 17, true), Ui.Text("Turn what you said into text. You can then cut the video by its words, add captions and fill in guides.", 13, color: Ui.Dim),
-            Ui.Button("Write a transcript…", () => TranscribeRequested?.Invoke()).With(Icons.Speech));
+        // As designed: what it does, where it happens, and which model and language it will use.
+        var model = SpeechPanel.Preferred();
+        var language = System.Globalization.CultureInfo.GetCultureInfo(Showflow.Storage.AppSettings.Current.Language is { Length: > 0 } l && l != "auto" ? l : "en").EnglishName;
+        var minutes = model.Name switch { "Tiny" or "Base" => "under a minute", "Small" => "about 1 min", _ => "a few minutes" };
+        _empty = Ui.Column(Ui.Text("No transcript yet", 17, true),
+            Ui.Text("Showflow can write one on this computer. Nothing is uploaded. Then you can edit the video by editing the text.", 13, color: Ui.Dim),
+            Ui.Button("Write transcript", () => TranscribeRequested?.Invoke()).With(Icons.Speech).Primary(),
+            Ui.Text($"Uses {model.Name} · {language} · {minutes}{(model.IsHere ? "" : $" · downloads {model.Megabytes} MB first")}", 12, color: Ui.Faint));
         _list.ItemTemplate = new FuncDataTemplate<Row>((r, _) => r is null ? new Panel() : Build(r));
         _list.Styles.Add(new Avalonia.Styling.Style(x => Avalonia.Styling.Selectors.OfType<ListBoxItem>(x)) { Setters = { new Avalonia.Styling.Setter(PaddingProperty, new Thickness(4, 4)) } });
         _assist = new Button { Content = Ui.IconText(Icons.Bot, "Title, chapters and summary…"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6) }.Quiet();
