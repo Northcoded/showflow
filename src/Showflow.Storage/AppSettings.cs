@@ -38,6 +38,7 @@ public sealed record AppSettings
     /// <summary>The last region drawn, as fractions of its screen; width 0 when none yet.</summary>
     /// <summary>Changed recording shortcuts, by action name ("Record", "Pause", "Region"); missing ones use the defaults, and "" turns one off.</summary>
     public Dictionary<string, string> Shortcuts { get; init; } = [];
+    public bool TranscriptHintSeen { get; init; }
     /// <summary>The webcam to record, by id; empty for none.</summary>
     public string Camera { get; init; } = "";
     public Showflow.Core.CameraShape CameraShape { get; init; }

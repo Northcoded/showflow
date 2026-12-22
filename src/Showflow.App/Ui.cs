@@ -214,14 +214,23 @@ internal static class Dialogs
         return string.IsNullOrWhiteSpace(answer) ? null : answer.Trim();
     }
     /// <summary>Shows progress with a Cancel button while work runs.</summary>
-    public static async Task Progress(Visual at, string title, Func<IProgress<double>, CancellationToken, Task> work)
+    /// <summary>
+    /// The progress window, shared by Find, Polish, transcripts and exports (designed): steps already done with a tick,
+    /// what it's doing ("Reading 2:10 of 7:48" when <paramref name="length"/> is given), a bar, the time left, and
+    /// <paramref name="note"/> (such as "nothing is uploaded").
+    /// </summary>
+    public static async Task Progress(Visual at, string title, Func<IProgress<double>, CancellationToken, Task> work, string[]? done = null, TimeSpan? length = null, string? doing = null, string? note = null)
     {
         var owner = Owner(at)!;
         using var stop = new CancellationTokenSource();
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Width = 360 };
         var label = Ui.Text("Starting…", 12, color: Ui.Dim);
+        var step = Ui.Text(doing ?? "", 14, true); step.IsVisible = doing is not null || length is not null;
         var cancel = new Button { Content = "Cancel" };
-        var w = Make(title, Spaced(Ui.Text(title, 18, true), bar, label, Right(cancel)));
+        var ticks = new StackPanel { Spacing = 4 };
+        foreach (var d in done ?? []) ticks.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8, Children = { Ui.Icon(Icons.Check, 15, Ui.Accent), Ui.Text(d, 13, color: Ui.Dim) } });
+        var w = Make(title, Spaced(Ui.Text(title, 18, true), ticks, step, bar, label, Right(cancel)));
+        string Clock(TimeSpan t) => t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
         var finished = false;
         cancel.Click += (_, _) => { label.Text = "Cancelling…"; stop.Cancel(); };
         w.Closing += (_, e) => { if (!finished) { e.Cancel = true; stop.Cancel(); } };
@@ -230,7 +239,8 @@ internal static class Dialogs
         {
             bar.Value = v;
             var left = v > 0.03 ? TimeSpan.FromSeconds(clock.Elapsed.TotalSeconds * (1 - v) / v) : (TimeSpan?)null;
-            if (!stop.IsCancellationRequested) label.Text = $"{v:P0}" + (left is { } l ? $" · about {(l.TotalSeconds < 60 ? $"{Math.Ceiling(l.TotalSeconds)} s" : $"{Math.Ceiling(l.TotalMinutes)} min")} left" : "");
+            if (length is { } all) step.Text = $"{doing ?? "Reading"} {Clock(all * Math.Clamp(v, 0, 1))} of {Clock(all)}";
+            if (!stop.IsCancellationRequested) label.Text = (left is { } l ? $"About {(l.TotalSeconds < 60 ? $"{Math.Ceiling(l.TotalSeconds)} s" : $"{Math.Ceiling(l.TotalMinutes)} min")} left" : $"{v:P0}") + (note is null ? "" : " · " + note);
         });
         var shown = w.ShowDialog(owner);
         try { await Task.Run(() => work(progress, stop.Token)); }

@@ -37,8 +37,20 @@ internal sealed class TranscriptView : UserControl
         _assist = new Button { Content = Ui.IconText(Icons.Bot, "Title, chapters and summary…"), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6) }.Quiet();
         ToolTip.SetTip(_assist, "Your AI helper reads the transcript and suggests them");
         _assist.Click += (_, _) => AssistRequested?.Invoke();
-        var top = new DockPanel(); DockPanel.SetDock(_assist, Dock.Top);
-        top.Children.Add(_assist); top.Children.Add(new Panel { Children = { _list, _empty } });
+        // As designed: what it is ("English · 14 lines · on this computer"), and a hint until it's understood.
+        _header = new TextBlock { FontSize = 12, Foreground = Ui.Faint, Margin = new Thickness(4, 0, 0, 6) };
+        var gotIt = Ui.Button("Got it", () => { Showflow.Storage.AppSettings.Change(x => x with { TranscriptHintSeen = true }); _hint!.IsVisible = false; });
+        _hint = new Border
+        {
+            Classes = { "notice" }, Padding = new Thickness(12, 10), Margin = new Thickness(0, 0, 0, 8), IsVisible = !Showflow.Storage.AppSettings.Current.TranscriptHintSeen,
+            Child = new StackPanel { Spacing = 6, Children = {
+                Ui.Text("Edit the video by editing text", 13, true),
+                Ui.Text("Click a time to jump there. Cut a line to take it out of the video; Restore brings it back. Changing the words changes the caption only.", 12, color: Ui.Dim),
+                gotIt } },
+        };
+        var head = new StackPanel { Children = { _assist, _header, _hint } };
+        var top = new DockPanel(); DockPanel.SetDock(head, Dock.Top);
+        top.Children.Add(head); top.Children.Add(new Panel { Children = { _list, _empty } });
         Content = top;
     }
 
@@ -48,7 +60,10 @@ internal sealed class TranscriptView : UserControl
         var p = _edit.Current;
         var rows = Captions.Of(p).Select(c => new Row(c.Id, c.Start, c.End, Timeline.IsRemoved(p, c.Start + c.Duration / 2),
             p.Events.OfType<VoiceoverEvent>().Any(v => c.Start + c.Duration / 2 is var mid && v.IsActiveAt(mid)))).ToList();
-        _empty.IsVisible = rows.Count == 0; _list.IsVisible = _assist.IsVisible = rows.Count > 0;
+        _empty.IsVisible = rows.Count == 0; _list.IsVisible = _assist.IsVisible = _header.IsVisible = rows.Count > 0;
+        _hint.IsVisible = rows.Count > 0 && !Showflow.Storage.AppSettings.Current.TranscriptHintSeen;
+        var language = System.Globalization.CultureInfo.GetCultureInfo(Showflow.Storage.AppSettings.Current.Language is { Length: > 0 } l && l != "auto" ? l : "en").EnglishName;
+        _header.Text = $"{language} · {rows.Count} line{(rows.Count == 1 ? "" : "s")} · on this computer";
         if (rows.SequenceEqual(_rows)) return;
         _rows = rows; _list.ItemsSource = rows;
     }
@@ -61,16 +76,34 @@ internal sealed class TranscriptView : UserControl
         if (playing) _list.ScrollIntoView(i);
     }
 
+    private readonly TextBlock _header;
+    private readonly Border _hint;
+    /// <summary>A line was cut: the editor shows it with Undo.</summary>
+    public event Action<string>? Cut;
+
     private Control Build(Row r)
     {
         var text = (_edit.Current.Events.FirstOrDefault(e => e.Id == r.Id) as CaptionEvent)?.Text ?? "";
         var go = new Button { Content = new TextBlock { Text = r.Start.ToString(r.Start.TotalHours >= 1 ? @"h\:mm\:ss" : @"m\:ss"), FontSize = 13, FontFeatures = Ui.Digits }, Classes = { "ghost", "small" }, Foreground = Ui.Dim };
         ToolTip.SetTip(go, "Go to this moment");
         go.Click += (_, _) => Go?.Invoke(r.Start);
-        var cut = Ui.IconButton(r.Removed ? Icons.Restore : Icons.Cut, r.Removed ? "Put this sentence back" : "Cut this sentence out of the video",
-            () => _edit.Apply(r.Removed ? Timeline.RestoreRange(_edit.Current, r.Start, r.End) : Timeline.RemoveRange(_edit.Current, r.Start, r.End)), 16);
-        cut.Classes.Add("small");
-        var box = new TextBox { Text = text, TextWrapping = TextWrapping.Wrap, AcceptsReturn = false, Classes = { "plain" }, Padding = new Thickness(6, 4), Opacity = r.Removed ? 0.4 : 1 };
+        Button cut;
+        if (r.Removed)
+        {
+            // Cut lines say so, faded but readable, with Restore.
+            cut = Ui.Button("Restore", () => _edit.Apply(Timeline.RestoreRange(_edit.Current, r.Start, r.End)), "Put this line back in the video");
+            cut.Classes.Add("small");
+        }
+        else
+        {
+            cut = Ui.IconButton(Icons.Cut, "Cut this line out of the video", () =>
+            {
+                _edit.Apply(Timeline.RemoveRange(_edit.Current, r.Start, r.End));
+                Cut?.Invoke($"Cut 1 line ({(r.End - r.Start).TotalSeconds:0.0} s).");
+            }, 16);
+            cut.Classes.Add("small");
+        }
+        var box = new TextBox { Text = text, TextWrapping = TextWrapping.Wrap, AcceptsReturn = false, Classes = { "plain" }, Padding = new Thickness(6, 4), Opacity = r.Removed ? 0.6 : 1 };
         box.TextChanged += (_, _) =>
         {
             if (_edit.Current.Events.FirstOrDefault(e => e.Id == r.Id) is CaptionEvent c && box.Text != c.Text) _edit.ReplaceEvent(c with { Text = box.Text ?? "" }, "caption" + c.Id);

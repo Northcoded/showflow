@@ -68,6 +68,7 @@ internal sealed class EditorView : UserControl
         _find.Go += t => _ = SeekAsync(t);
         _find.ReadScreenRequested += () => Ui.Guard(_find, ReadScreenAsync);
         _transcript.Go += t => _ = SeekAsync(t);
+        _transcript.Cut += ToastUndo;
         _transcript.TranscribeRequested += () => _ = Ui.Guard(_transcript, TranscribeAsync);
         _transcript.AssistRequested += () => _ = Ui.Guard(_transcript, WriteWithAssistantAsync);
         _transcript.RetakeRequested += id => _ = Ui.Guard(_transcript, () => RetakeAsync(id));
@@ -275,8 +276,10 @@ internal sealed class EditorView : UserControl
         List<ScreenLine>? lines = null;
         try
         {
-            if (!TextFinder.IsReady) await Dialogs.Progress(this, "Getting the text model", (progress, ct) => TextFinder.DownloadAsync(progress, ct));
-            await Dialogs.Progress(this, "Reading the screen", async (progress, ct) => lines = await ScreenIndex.BuildAsync(_file, p, progress, ct));
+            var fetched = !TextFinder.IsReady;
+            if (fetched) await Dialogs.Progress(this, "Reading the screen", (progress, ct) => TextFinder.DownloadAsync(progress, ct), doing: $"Downloading the screen reader ({TextFinder.Megabytes} MB)", note: "first time only");
+            await Dialogs.Progress(this, "Reading the screen", async (progress, ct) => lines = await ScreenIndex.BuildAsync(_file, p, progress, ct),
+                done: fetched ? [$"Downloaded the screen reader ({TextFinder.Megabytes} MB, first time only)"] : null, length: p.Duration, note: "nothing is uploaded");
         }
         catch (OperationCanceledException) { return; }
         if (lines is not null) { _find.ScreenRead(lines); Toast($"Read {lines.Count} lines of text on screen."); }
@@ -321,15 +324,18 @@ internal sealed class EditorView : UserControl
         if (words.IsChecked == true)
         {
             if (!model.IsHere) await Dialogs.Progress(this, "Getting the speech model", (progress, ct) => Transcriber.DownloadAsync(model, progress, ct));
-            await Dialogs.Progress(this, "Writing the transcript", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, voice!.StreamIndex, model, AppSettings.Current.Language, new WordList(AppSettings.Current.Words, p.Client), progress, ct));
+            await Dialogs.Progress(this, "Writing the transcript", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, voice!.StreamIndex, model, AppSettings.Current.Language, new WordList(AppSettings.Current.Words, p.Client), progress, ct), length: p.Duration, doing: "Listening", note: "nothing is uploaded");
         }
         List<PrivateFind>? spotted = null;
         if (secrets.IsChecked == true)
         {
             try
             {
-                if (!TextFinder.IsReady) await Dialogs.Progress(this, "Getting the text model", (progress, ct) => TextFinder.DownloadAsync(progress, ct));
-                await Dialogs.Progress(this, "Looking for private details", async (progress, ct) => spotted = await PrivateText.ScanAsync(_file, p, progress, ct));
+                var fetched = !TextFinder.IsReady;
+                if (fetched) await Dialogs.Progress(this, "Looking for private details", (progress, ct) => TextFinder.DownloadAsync(progress, ct), doing: $"Downloading the screen reader ({TextFinder.Megabytes} MB)",
+                    note: "then it checks the video once a second for emails, phone numbers and card numbers");
+                await Dialogs.Progress(this, "Looking for private details", async (progress, ct) => spotted = await PrivateText.ScanAsync(_file, p, progress, ct),
+                    done: fetched ? [$"Downloaded the screen reader ({TextFinder.Megabytes} MB, first time only)"] : null, length: p.Duration, doing: "Checking", note: "nothing is uploaded");
             }
             catch (OperationCanceledException) { }
             catch (MediaException e) { await Dialogs.Message(this, "Private details couldn’t be checked", e.Message); }
@@ -425,19 +431,42 @@ internal sealed class EditorView : UserControl
         var p = _edit.Current;
         if (p.AudioTracks.Count == 0) throw new InvalidOperationException("This recording has no sound to transcribe.");
         var models = Transcriber.Models; var ready = SpeechPanel.Preferred(); var settings = AppSettings.Current;
-        var model = Ui.Choice(models, ready);
         var language = Ui.Choice(Transcriber.Languages.Select(l => l.Name), Transcriber.Languages.FirstOrDefault(l => l.Code == settings.Language, Transcriber.Languages[0]).Name);
         var track = Ui.Choice(p.AudioTracks.Select(t => t.Name), (p.AudioTracks.FirstOrDefault(t => t.Kind == AudioKind.Microphone) ?? p.AudioTracks[0]).Name);
-        if (!await Choose("Transcribe speech", "Transcribe", Ui.Labeled("Listen to", track), Ui.Labeled("Language", language), Ui.Labeled("Model", model),
-                Ui.Button("Word list…", () => WordListDialog.ShowAsync(this), "Names and terms that should be spelled right"),
-                Ui.Text("This happens on your computer; the recording is never uploaded. The model is downloaded once from huggingface.co and then works offline." +
-                    (Captions.Of(p).Any() ? " The current captions will be replaced; undo brings them back." : ""), 12, color: Ui.Dim))) return;
+        // As designed: the models as tiles, each with how long it takes for this recording, or its download size.
+        var minutes = Math.Max(0.1, p.Duration.TotalMinutes);
+        static string About(SpeechModel m, double minutes)
+        {
+            var perMinute = m.Name switch { "Tiny" => 0.06, "Base" => 0.12, "Small" => 0.4, "Medium" => 1.2, _ => 2.5 };
+            var seconds = Math.Max(5, minutes * perMinute * 60);
+            var time = seconds < 60 ? $"~{Math.Round(seconds / 5) * 5:0} s" : $"~{Math.Round(seconds / 60):0} min";
+            return m.IsHere ? time : $"Download {(m.Megabytes >= 1000 ? $"{m.Megabytes / 1000.0:0.#} GB" : $"{m.Megabytes} MB")}";
+        }
+        var picked = ready;
+        var tiles = new WrapPanel { ItemSpacing = 6, LineSpacing = 6 };
+        var tileButtons = new List<(Button B, SpeechModel M)>();
+        foreach (var m in models)
+        {
+            var b = new Button { Classes = { "card" }, Width = 118, Padding = new Thickness(10, 8), HorizontalContentAlignment = HorizontalAlignment.Left,
+                Content = new StackPanel { Spacing = 2, Children = { Ui.Text(m.Name, 14, true), Ui.Text(About(m, minutes), 12, color: Ui.Dim) } } };
+            ToolTip.SetTip(b, m.About);
+            b.Click += (_, _) => { picked = m; foreach (var (o, om) in tileButtons) o.Classes.Set("on", om == m); };
+            b.Classes.Set("on", m == ready); tiles.Children.Add(b); tileButtons.Add((b, m));
+        }
+        var wordCount = new WordList(AppSettings.Current.Words).Terms.Count;
+        var useWords = Ui.Check(wordCount == 0 ? "Use my word list (empty)" : $"Use my word list ({wordCount} word{(wordCount == 1 ? "" : "s")})", wordCount > 0);
+        var editWords = Ui.Button("Edit…", async () => await WordListDialog.ShowAsync(this), "Names and terms that should be spelled right").Quiet();
+        var words = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { useWords, editWords } };
+        if (!await Choose("Write a transcript", "Write transcript", Ui.Labeled("Track", track), Ui.Labeled("Language", language), Ui.Labeled("Model", tiles), words,
+                Ui.Text("This happens on your computer; nothing is uploaded. A model is downloaded once, then works offline." +
+                    (Captions.Of(p).Any() ? " The current transcript will be replaced; undo brings it back." : ""), 12, color: Ui.Dim))) return;
+        var model = new { SelectedItem = (object)picked };
         var chosen = (SpeechModel)model.SelectedItem!; var stream = p.AudioTracks[Math.Max(0, track.SelectedIndex)].StreamIndex;
         var code = Transcriber.Languages[Math.Max(0, language.SelectedIndex)].Code;
         AppSettings.Change(s => s with { Language = code });
-        if (!chosen.IsHere) await Dialogs.Progress(this, "Downloading the speech model", (progress, ct) => Transcriber.DownloadAsync(chosen, progress, ct));
+        if (!chosen.IsHere) await Dialogs.Progress(this, $"Downloading the {chosen.Name} model ({chosen.Megabytes} MB, first time only)", (progress, ct) => Transcriber.DownloadAsync(chosen, progress, ct));
         List<CaptionEvent> found = [];
-        await Dialogs.Progress(this, "Transcribing", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, stream, chosen, code, new WordList(AppSettings.Current.Words, p.Client), progress, ct));
+        await Dialogs.Progress(this, "Writing the transcript", async (progress, ct) => found = await Transcriber.TranscribeAsync(_file, stream, chosen, code, useWords.IsChecked == true ? new WordList(AppSettings.Current.Words, p.Client) : new WordList("", p.Client), progress, ct), length: p.Duration, doing: "Listening", note: "nothing is uploaded");
         if (found.Count == 0) throw new InvalidOperationException("No speech was found in that track.");
         _edit.Apply(_edit.Current with { Events = [.. _edit.Current.Events.Where(e => e is not CaptionEvent), .. KeepRetakenWords(_edit.Current, found)] });
         ToastUndo("The transcript is ready.");
