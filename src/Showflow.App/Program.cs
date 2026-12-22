@@ -15,7 +15,9 @@ internal static class Program
         if (args is ["--self-test-speech", var work, var speech]) return SelfTest.RunSpeechAsync(work, speech).GetAwaiter().GetResult();
         if (args is ["--transcribe", var model, var sound, var language, var prompt]) return Transcriber.RunHelperAsync(model, sound, language, prompt).GetAwaiter().GetResult();
         // Showflow --toggle-recording: for a desktop shortcut (Wayland). Starts or stops recording in the running Showflow.
-        if (args.Contains(GlobalShortcut.ToggleArgument) && GlobalShortcut.Tell()) return 0;
+        if (args.Contains(GlobalShortcut.ToggleArgument) && GlobalShortcut.Tell("toggle")) return 0;
+        if (args.Contains("--pause-recording") && GlobalShortcut.Tell("pause")) return 0;
+        if (args.Contains("--region-recording") && GlobalShortcut.Tell("region")) return 0;
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

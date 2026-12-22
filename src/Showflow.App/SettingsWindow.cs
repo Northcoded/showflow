@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.VisualTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Showflow.Storage;
@@ -240,44 +242,109 @@ internal sealed class SettingsWindow : Window
                 Row("Explain the share window before it opens", "Your desktop asks what to share each time you record.", Toggle("Explain the share window", !s.SkipWaylandTip, v => AppSettings.Change(x => x with { SkipWaylandTip = !v })))));
     }
 
+    /// <summary>
+    /// The Shortcuts page, as designed: the recording shortcuts work from any app and can be changed (click one, press
+    /// the new keys); the editor's keys are listed. Ctrl+/ opens this page anywhere in Showflow.
+    /// </summary>
     private static Control Shortcuts()
     {
-        (string Keys, string What)[] list =
-        [
-            ("Ctrl+Shift+R", GlobalShortcut.CanListenHere ? "Start or finish recording, from any app" : "Start recording (from Showflow; see below for any app)"), ("Space", "Play or pause"), ("S", "Split at the playhead"), ("M", "Add a marker"),
-            ("Delete", "Cut the selection or remove the selected markup"), ("Ctrl+Z", "Undo"), ("Ctrl+Shift+Z", "Redo"), ("1 – 7", "Pick a markup tool"),
-            ("Ctrl+D", "Duplicate the selected markup"), ("Arrow keys", "Nudge the selected markup"), ("Ctrl+F", "Search recordings, or find words in a recording"), ("Ctrl+I", "Import a video"),
-            ("Ctrl+O", "Open a project"), ("F2", "Rename the selected recording"), ("Escape", "Close a dialog or menu"),
-        ];
-        var rows = new StackPanel { Spacing = 0 };
-        foreach (var (keys, what) in list)
+        var rows = new StackPanel();
+        var names = new Dictionary<ShortcutAction, string> { [ShortcutAction.Record] = "Start or stop recording", [ShortcutAction.Pause] = "Pause or resume", [ShortcutAction.Region] = "Draw a region and record" };
+        void Fill()
         {
-            var k = new Border { Classes = { "kbd" }, Background = AppTheme.Surface2, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1), Padding = new Thickness(8, 3), Child = new TextBlock { Text = keys, FontSize = 12, FontWeight = FontWeight.SemiBold } };
-            rows.Children.Add(new Border { BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 8), Child = Row(what, null, k) });
+            rows.Children.Clear();
+            foreach (var action in Enum.GetValues<ShortcutAction>())
+            {
+                var note = new TextBlock { FontSize = 12, Foreground = AppTheme.WarningText, TextWrapping = TextWrapping.Wrap, IsVisible = false };
+                var keys = GlobalShortcut.KeysFor(action);
+                if (GlobalShortcut.Taken.Contains(action) && keys.Length > 0) { note.Text = $"{keys} is taken by another app. Pick different keys."; note.IsVisible = true; }
+                var chip = new Button { Classes = { "secondary", "small" }, MinWidth = 120, Content = Chips(keys.Length > 0 ? keys : "Not set") };
+                ToolTip.SetTip(chip, "Click, then press the new keys");
+                var listening = false;
+                chip.Click += (_, _) => { listening = true; chip.Content = new TextBlock { Text = "Press the new keys…  Esc to cancel", FontSize = 12, Foreground = AppTheme.Text2 }; chip.Focus(); };
+                chip.LostFocus += (_, _) => { if (listening) { listening = false; Fill(); } };
+                chip.KeyDown += (_, e) =>
+                {
+                    if (!listening) return;
+                    e.Handled = true;
+                    if (e.Key == Key.Escape) { listening = false; Fill(); return; }
+                    if (e.Key is Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin) return; // wait for the key itself
+                    var name = e.Key switch
+                    {
+                        >= Key.A and <= Key.Z => e.Key.ToString(), >= Key.D0 and <= Key.D9 => ((int)(e.Key - Key.D0)).ToString(),
+                        >= Key.NumPad0 and <= Key.NumPad9 => ((int)(e.Key - Key.NumPad0)).ToString(), >= Key.F1 and <= Key.F12 => e.Key.ToString(), _ => "?",
+                    };
+                    var m = e.KeyModifiers;
+                    var combo = string.Join("+", new[] { m.HasFlag(KeyModifiers.Control) ? "Ctrl" : null, m.HasFlag(KeyModifiers.Alt) ? "Alt" : null, m.HasFlag(KeyModifiers.Meta) ? "Win" : null, m.HasFlag(KeyModifiers.Shift) ? "Shift" : null, name }.OfType<string>());
+                    if (GlobalShortcut.Parse(combo) is null) { note.Text = "Hold Ctrl, Alt or the Windows key with a letter, a number or F1–F12."; note.IsVisible = true; return; }
+                    if (Enum.GetValues<ShortcutAction>().FirstOrDefault(o => o != action && GlobalShortcut.KeysFor(o).Equals(combo, StringComparison.OrdinalIgnoreCase)) is var other && other != action && GlobalShortcut.KeysFor(other).Equals(combo, StringComparison.OrdinalIgnoreCase))
+                    { note.Text = $"{combo} already does “{names[other]}”."; note.IsVisible = true; return; }
+                    listening = false;
+                    AppSettings.Change(x => x with { Shortcuts = new Dictionary<string, string>(x.Shortcuts) { [action.ToString()] = combo } });
+                    GlobalShortcut.Apply();
+                    Fill();
+                };
+                var clear = new Button { Classes = { "ghost", "icon", "small" }, Content = Ui.Icon(Icons.Close, 14), IsVisible = keys.Length > 0 && action != ShortcutAction.Record };
+                ToolTip.SetTip(clear, "Turn this shortcut off");
+                clear.Click += (_, _) => { AppSettings.Change(x => x with { Shortcuts = new Dictionary<string, string>(x.Shortcuts) { [action.ToString()] = "" } }); GlobalShortcut.Apply(); Fill(); };
+                var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { clear, chip } };
+                rows.Children.Add(new Border { BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 8),
+                    Child = new StackPanel { Spacing = 4, Children = { Row(names[action], null, right), note } } });
+            }
         }
-        var content = new StackPanel { Spacing = 16, Margin = new Thickness(0, 20, 0, 0), Children = { rows } };
+        Fill();
+        GlobalShortcut.Changed += () => Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (rows.IsAttachedToVisualTree()) Fill(); });
+
+        (string What, string Keys)[] editor =
+        [
+            ("Play or pause", "Space"), ("Split at playhead", "S"), ("Cut selection", "Delete"), ("Add marker", "M"), ("Tools: Box to Zoom", "1 – 7"),
+            ("Undo", "Ctrl+Z"), ("Redo", "Ctrl+Y"), ("Duplicate", "Ctrl+D"), ("Export", "Ctrl+E"), ("Find", "Ctrl+F"), ("Settings", "Ctrl+,"), ("This list", "Ctrl+/"),
+        ];
+        var fixedRows = new StackPanel();
+        foreach (var (what, keys) in editor)
+            fixedRows.Children.Add(new Border { BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 8), Child = Row(what, null, Chips(keys)) });
+
+        var reset = Ui.Button("Reset all", () => { AppSettings.Change(x => x with { Shortcuts = [] }); GlobalShortcut.Apply(); Fill(); });
+        var content = new StackPanel
+        {
+            Spacing = 16, Margin = new Thickness(0, 20, 0, 0),
+            Children =
+            {
+                new DockPanel { Children = { reset, new TextBlock { Text = "Recording · works anywhere", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } },
+                rows,
+                new TextBlock { Text = "Editor", FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0) },
+                fixedRows,
+                new TextBlock { Text = "The editor’s keys can’t be changed yet.", FontSize = 12, Foreground = AppTheme.Text3 },
+            },
+        };
+        DockPanel.SetDock(reset, Dock.Right);
         if (!GlobalShortcut.CanListenHere)
         {
-            // Wayland: the desktop runs a command for the shortcut instead.
-            var command = $"\"{Environment.GetEnvironmentVariable("APPIMAGE") ?? Environment.ProcessPath}\" {GlobalShortcut.ToggleArgument}";
-            var box = new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("monospace"), FontSize = 12 };
-            var copy = Ui.Button("Copy command", async () => { if (TopLevel.GetTopLevel(box)?.Clipboard is { } c) await c.SetTextAsync(command); });
-            content.Children.Add(new Border
+            // Wayland: the desktop runs a command for each shortcut instead.
+            var exe = $"\"{Environment.GetEnvironmentVariable("APPIMAGE") ?? Environment.ProcessPath}\"";
+            var lines = string.Join("\n", Enum.GetValues<ShortcutAction>().Select(a => $"{names[a]}: {exe} {GlobalShortcut.Arguments[a]}"));
+            var box = new TextBox { Text = lines, IsReadOnly = true, FontFamily = new FontFamily("monospace"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+            var copy = Ui.Button("Copy commands", async () => { if (TopLevel.GetTopLevel(box)?.Clipboard is { } c) await c.SetTextAsync(lines); });
+            content.Children.Insert(2, new Border
             {
                 Classes = { "notice" }, Padding = new Thickness(14),
-                Child = new StackPanel
-                {
-                    Spacing = 8,
-                    Children =
-                    {
-                        new TextBlock { Text = "Ctrl+Shift+R from any app", FontWeight = FontWeight.SemiBold },
-                        new TextBlock { Text = "Your desktop doesn’t let apps listen for keys, so it runs Showflow for the shortcut instead. In KDE: System Settings › Keyboard › Shortcuts › Add New › Command or Script, paste this command, and set Ctrl+Shift+R. It starts recording, or finishes it if you’re recording.", TextWrapping = TextWrapping.Wrap, FontSize = 13 },
-                        box, copy,
-                    },
-                },
+                Child = new StackPanel { Spacing = 8, Children = {
+                    new TextBlock { Text = "On Linux, your desktop runs these", FontWeight = FontWeight.SemiBold },
+                    new TextBlock { Text = "Wayland desktops don’t let apps listen for keys. In KDE: System Settings › Keyboard › Shortcuts › Add New › Command or Script, paste a command and set its keys. The keys above still work while Showflow is in front.", TextWrapping = TextWrapping.Wrap, FontSize = 13 },
+                    box, copy } },
             });
         }
-        return Page("Shortcuts", "Keys that work in Showflow. Changing them comes in a later version.", content);
+        return Page("Shortcuts", "Click a shortcut to change it. Ctrl+/ shows this list anywhere in Showflow.", content);
+    }
+
+    /// <summary>Keys shown as separate key caps, as designed: Ctrl  Shift  R.</summary>
+    private static Control Chips(string keys)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        foreach (var k in keys.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).DefaultIfEmpty(keys))
+            row.Children.Add(new Border { Classes = { "kbd" }, Background = AppTheme.Surface2, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1), Padding = new Thickness(7, 2),
+                Child = new TextBlock { Text = k, FontSize = 12, FontWeight = FontWeight.SemiBold } });
+        return row;
     }
 
     private static Control Speech()

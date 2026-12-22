@@ -40,6 +40,7 @@ internal sealed class HomeView : UserControl
     private IReadOnlyList<RecordingProject> _projects = [];
     private string? _client;
     private bool _starting;
+    private readonly TextBlock _recordKeys = new() { Text = GlobalShortcut.KeysFor(ShortcutAction.Record), FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White };
     private readonly MicMeter _meter;
     private readonly RowPicker<CameraDevice> _camera;
     private readonly ToggleSwitch _cameraOn = Switch("Record the camera");
@@ -143,7 +144,7 @@ internal sealed class HomeView : UserControl
 
         var dot = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(13), BorderBrush = Brushes.White, BorderThickness = new Thickness(2.5), VerticalAlignment = VerticalAlignment.Center,
             Child = new Avalonia.Controls.Shapes.Ellipse { Width = 12, Height = 12, Fill = Brushes.White } };
-        var key = new Border { Classes = { "kbd" }, Background = new SolidColorBrush(Colors.White, 0.18), VerticalAlignment = VerticalAlignment.Center, Child = new TextBlock { Text = "Ctrl+Shift+R", FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White } };
+        var key = new Border { Classes = { "kbd" }, Background = new SolidColorBrush(Colors.White, 0.18), VerticalAlignment = VerticalAlignment.Center, Child = _recordKeys };
         var label = new TextBlock { Text = "Start recording", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0), FontSize = 18, FontWeight = FontWeight.Bold, Foreground = Brushes.White };
         var inside = new DockPanel { Children = { dot, key, label } };
         DockPanel.SetDock(dot, Dock.Left); DockPanel.SetDock(key, Dock.Right);
@@ -196,7 +197,9 @@ internal sealed class HomeView : UserControl
         AttachedToVisualTree += async (_, _) => { await RefreshDevicesAsync(); ShowDisk(); };
         // A microphone plugged in meanwhile is simply there when the window is used again.
         main.Activated += async (_, _) => { if (IsEffectivelyVisible && !_starting) await RefreshDevicesAsync(); };
-        KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+Shift+R"), Command = new Command(() => { if (_record.IsEnabled) _ = Ui.Guard(_record, StartAsync); }) });
+        // In Showflow the record shortcut works even where it can't be registered for other apps.
+        GlobalShortcut.Changed += () => Dispatcher.UIThread.Post(BindRecordKeys);
+        BindRecordKeys();
         KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+I"), Command = new Command(() => _ = Ui.Guard(open, ImportVideoAsync)) });
         KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+O"), Command = new Command(() => _ = Ui.Guard(open, OpenPackageAsync)) });
         KeyBindings.Add(new KeyBinding { Gesture = KeyGesture.Parse("Ctrl+F"), Command = new Command(() => _search.Focus()) });
@@ -312,14 +315,29 @@ internal sealed class HomeView : UserControl
         _camera.Dimmed = _cameraOn.IsChecked != true; _cameraOptions.IsVisible = _cameraOn.IsChecked == true;
     }
 
-    /// <summary>Starts recording with what's chosen here, as Start recording does: from the shortcut in any app.</summary>
-    public Task StartFromShortcutAsync() => _record.IsEnabled && !_starting ? Ui.Guard(_record, StartAsync) : Task.CompletedTask;
-
-    private async Task StartAsync()
+    private KeyBinding? _recordBinding;
+    private void BindRecordKeys()
     {
-        if (_source.Selected is not { } source) throw new InvalidOperationException("Choose what to record first.");
+        var keys = GlobalShortcut.KeysFor(ShortcutAction.Record);
+        _recordKeys.Text = keys.Length > 0 ? keys : "—";
+        if (_recordBinding is not null) KeyBindings.Remove(_recordBinding);
+        _recordBinding = null;
+        try { if (keys.Length > 0) KeyBindings.Add(_recordBinding = new KeyBinding { Gesture = KeyGesture.Parse(keys), Command = new Command(() => { if (_record.IsEnabled) _ = Ui.Guard(_record, StartAsync); }) }); }
+        catch (ArgumentException) { }
+    }
+
+    /// <summary>Starts recording with what's chosen here, as Start recording does: from the shortcut in any app.</summary>
+    public Task StartFromShortcutAsync(bool region = false) => _record.IsEnabled && !_starting ? Ui.Guard(_record, () => StartAsync(region)) : Task.CompletedTask;
+
+    private Task StartAsync() => StartAsync(false);
+
+    private async Task StartAsync(bool region)
+    {
+        if (_source.Selected is not { } chosen) throw new InvalidOperationException("Choose what to record first.");
+        var source = chosen;
         AreaRect? area = null;
-        if (AppSettings.Current.CaptureKind == "Region")
+        if (region && _source.Selected?.Kind != SourceKind.Monitor) source = _sources.FirstOrDefault(x => x.Kind == SourceKind.Monitor) ?? source;
+        if (region || AppSettings.Current.CaptureKind == "Region")
         {
             var s0 = AppSettings.Current;
             var last = s0.AreaWidth > 0 ? new AreaRect(s0.AreaX, s0.AreaY, s0.AreaWidth, s0.AreaHeight) : null;

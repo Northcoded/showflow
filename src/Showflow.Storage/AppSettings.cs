@@ -36,6 +36,8 @@ public sealed record AppSettings
     /// <summary>"Screen", "Window" or "Region".</summary>
     public string CaptureKind { get; init; } = "Screen";
     /// <summary>The last region drawn, as fractions of its screen; width 0 when none yet.</summary>
+    /// <summary>Changed recording shortcuts, by action name ("Record", "Pause", "Region"); missing ones use the defaults, and "" turns one off.</summary>
+    public Dictionary<string, string> Shortcuts { get; init; } = [];
     /// <summary>The webcam to record, by id; empty for none.</summary>
     public string Camera { get; init; } = "";
     public Showflow.Core.CameraShape CameraShape { get; init; }

@@ -49,7 +49,9 @@ public sealed class MainWindow : Window
             await Dialogs.Message(this, "Recording ended early", why + (project is null ? "" : "\n\nEverything up to that point was saved."));
         });
         _home = new HomeView(this);
-        GlobalShortcut.Start(() => Dispatcher.UIThread.Post(async () => await Ui.Guard(this, ToggleRecordingAsync)));
+        GlobalShortcut.Start(a => Dispatcher.UIThread.Post(async () => await Ui.Guard(this, () => ShortcutAsync(a))));
+        // Ctrl+/ shows the shortcuts anywhere in Showflow, as designed.
+        KeyBindings.Add(new Avalonia.Input.KeyBinding { Gesture = Avalonia.Input.KeyGesture.Parse("Ctrl+OemQuestion"), Command = new Command(() => SettingsWindow.Open(this, "Shortcuts")) });
         Content = new Panel { Children = { _page, _toasts } };
         Show(_home);
         Opened += async (_, _) =>
@@ -184,13 +186,19 @@ public sealed class MainWindow : Window
             throw;
         }
     }
-    /// <summary>Ctrl+Shift+R from any app (or "Showflow --toggle-recording"): starts recording as set on home, or finishes it.</summary>
-    private async Task ToggleRecordingAsync()
+    /// <summary>
+    /// A recording shortcut from any app (or "Showflow --toggle-recording" and friends): start as set on home or
+    /// finish; pause or resume; or draw a region and record.
+    /// </summary>
+    private async Task ShortcutAsync(ShortcutAction a)
     {
-        switch (Recorder.State)
+        switch (a, Recorder.State)
         {
-            case RecorderState.Recording or RecorderState.Paused: await StopRecordingAsync(); break;
-            case RecorderState.Idle: await _home.StartFromShortcutAsync(); break;
+            case (ShortcutAction.Record, RecorderState.Recording or RecorderState.Paused): await StopRecordingAsync(); break;
+            case (ShortcutAction.Record, RecorderState.Idle): await _home.StartFromShortcutAsync(); break;
+            case (ShortcutAction.Region, RecorderState.Idle): await _home.StartFromShortcutAsync(region: true); break;
+            case (ShortcutAction.Pause, RecorderState.Recording): await Recorder.PauseAsync(); break;
+            case (ShortcutAction.Pause, RecorderState.Paused): await Recorder.ResumeAsync(); break;
         }
     }
 

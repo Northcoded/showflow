@@ -123,6 +123,9 @@ internal sealed class RecorderBar : Window
                 foreach (var b in new Control[] { pause, mark, stop }) b.IsEnabled = true;
             }
             var e = r.Elapsed;
+            // Paused or resumed by the shortcut too: keep the button and dot in step.
+            var isPaused = r.State == RecorderState.Paused;
+            if (pause.Tag as bool? != isPaused) { pause.Tag = isPaused; pause.Content = Ui.Icon(isPaused ? Icons.Play : Icons.Pause, 20); dot.Fill = isPaused ? Warm : Accent; }
             time.Text = e.TotalHours >= 1 ? e.ToString(@"h\:mm\:ss") : e.ToString(@"mm\:ss");
             if (r.State == RecorderState.Recording && !Motion.Reduced) dot.Opacity = 0.55 + 0.45 * Math.Abs(Math.Cos(++pulse / 9.0));
             if (_level is { } level)
