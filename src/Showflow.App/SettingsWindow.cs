@@ -243,9 +243,9 @@ internal sealed class SettingsWindow : Window
     {
         (string Keys, string What)[] list =
         [
-            ("Ctrl+Shift+R", "Start recording (from the home screen)"), ("Space", "Play or pause"), ("S", "Split at the playhead"), ("M", "Add a marker"),
+            ("Ctrl+Shift+R", GlobalShortcut.CanListenHere ? "Start or finish recording, from any app" : "Start recording (from Showflow; see below for any app)"), ("Space", "Play or pause"), ("S", "Split at the playhead"), ("M", "Add a marker"),
             ("Delete", "Cut the selection or remove the selected markup"), ("Ctrl+Z", "Undo"), ("Ctrl+Shift+Z", "Redo"), ("1 – 7", "Pick a markup tool"),
-            ("Ctrl+D", "Duplicate the selected markup"), ("Arrow keys", "Nudge the selected markup"), ("Ctrl+F", "Search recordings"), ("Ctrl+I", "Import a video"),
+            ("Ctrl+D", "Duplicate the selected markup"), ("Arrow keys", "Nudge the selected markup"), ("Ctrl+F", "Search recordings, or find words in a recording"), ("Ctrl+I", "Import a video"),
             ("Ctrl+O", "Open a project"), ("F2", "Rename the selected recording"), ("Escape", "Close a dialog or menu"),
         ];
         var rows = new StackPanel { Spacing = 0 };
@@ -254,7 +254,29 @@ internal sealed class SettingsWindow : Window
             var k = new Border { Classes = { "kbd" }, Background = AppTheme.Surface2, BorderBrush = AppTheme.BorderStrong, BorderThickness = new Thickness(1), Padding = new Thickness(8, 3), Child = new TextBlock { Text = keys, FontSize = 12, FontWeight = FontWeight.SemiBold } };
             rows.Children.Add(new Border { BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 8), Child = Row(what, null, k) });
         }
-        return Page("Shortcuts", "Keys that work in Showflow. Changing them comes in a later version.", new Border { Margin = new Thickness(0, 20, 0, 0), Child = rows });
+        var content = new StackPanel { Spacing = 16, Margin = new Thickness(0, 20, 0, 0), Children = { rows } };
+        if (!GlobalShortcut.CanListenHere)
+        {
+            // Wayland: the desktop runs a command for the shortcut instead.
+            var command = $"\"{Environment.GetEnvironmentVariable("APPIMAGE") ?? Environment.ProcessPath}\" {GlobalShortcut.ToggleArgument}";
+            var box = new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("monospace"), FontSize = 12 };
+            var copy = Ui.Button("Copy command", async () => { if (TopLevel.GetTopLevel(box)?.Clipboard is { } c) await c.SetTextAsync(command); });
+            content.Children.Add(new Border
+            {
+                Classes = { "notice" }, Padding = new Thickness(14),
+                Child = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = "Ctrl+Shift+R from any app", FontWeight = FontWeight.SemiBold },
+                        new TextBlock { Text = "Your desktop doesn’t let apps listen for keys, so it runs Showflow for the shortcut instead. In KDE: System Settings › Keyboard › Shortcuts › Add New › Command or Script, paste this command, and set Ctrl+Shift+R. It starts recording, or finishes it if you’re recording.", TextWrapping = TextWrapping.Wrap, FontSize = 13 },
+                        box, copy,
+                    },
+                },
+            });
+        }
+        return Page("Shortcuts", "Keys that work in Showflow. Changing them comes in a later version.", content);
     }
 
     private static Control Speech()

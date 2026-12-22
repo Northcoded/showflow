@@ -228,6 +228,9 @@ internal sealed class HomeView : UserControl
         _micOn.IsEnabled = mics.Count > 0; _systemOn.IsEnabled = outs.Count > 0;
     }
 
+    /// <summary>Starts recording with what's chosen here, as Start recording does: from the shortcut in any app.</summary>
+    public Task StartFromShortcutAsync() => _record.IsEnabled && !_starting ? Ui.Guard(_record, StartAsync) : Task.CompletedTask;
+
     private async Task StartAsync()
     {
         if (_source.Selected is not { } source) throw new InvalidOperationException("Choose what to record first.");

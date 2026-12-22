@@ -49,6 +49,7 @@ public sealed class MainWindow : Window
             await Dialogs.Message(this, "Recording ended early", why + (project is null ? "" : "\n\nEverything up to that point was saved."));
         });
         _home = new HomeView(this);
+        GlobalShortcut.Start(() => Dispatcher.UIThread.Post(async () => await Ui.Guard(this, ToggleRecordingAsync)));
         Content = new Panel { Children = { _page, _toasts } };
         Show(_home);
         Opened += async (_, _) =>
@@ -166,6 +167,16 @@ public sealed class MainWindow : Window
             throw;
         }
     }
+    /// <summary>Ctrl+Shift+R from any app (or "Showflow --toggle-recording"): starts recording as set on home, or finishes it.</summary>
+    private async Task ToggleRecordingAsync()
+    {
+        switch (Recorder.State)
+        {
+            case RecorderState.Recording or RecorderState.Paused: await StopRecordingAsync(); break;
+            case RecorderState.Idle: await _home.StartFromShortcutAsync(); break;
+        }
+    }
+
     public async Task StopRecordingAsync() => await ShowAfterRecording(await Recorder.StopAsync());
 
     private async Task ShowAfterRecording(RecordingProject? p)
