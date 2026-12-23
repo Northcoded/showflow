@@ -146,7 +146,7 @@ internal sealed class EditorView : UserControl
         var back = Ui.IconButton(Icons.Back, "Back to your recordings", _main.GoHomeAsync, 18);
         var left = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { back, title, _clientChip, saved } };
         var gap = new Border { Width = 1, Height = 22, Background = AppTheme.Border, Margin = new Thickness(4, 0) };
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { _undo, _redo, gap, polish, export } };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children = { _undo, _redo, gap, _exportPill, polish, export } };
         var top = new Border
         {
             Height = 52, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(0, 0, 0, 1), Background = Brushes.Transparent,
@@ -1109,6 +1109,7 @@ internal sealed class EditorView : UserControl
     /// </summary>
     private async Task ExportAsync()
     {
+        if (_exporting is { } running) { ShowExporting(running); return; }
         await _player.PauseAsync();
         var s = _edit.Current.Export; var p = _edit.Current;
         var sizes = new List<(int H, string Name)> { (0, $"Same as recording ({p.Height}p)") };
@@ -1191,30 +1192,132 @@ internal sealed class EditorView : UserControl
         if (s != _edit.Current.Export || show != p.BurnCaptions) _edit.Apply(_edit.Current with { Export = s, BurnCaptions = show });
         p = _edit.Current;
         if (await SavePathAsync("Export video", s.Format switch { ExportFormat.WebM => "webm", ExportFormat.Gif => "gif", _ => "mp4" }, s.Format.ToString()) is not { } path) return;
-        await Dialogs.Progress(this, "Exporting…", (progress, ct) => Exporter.ExportAsync(p, _file, _cursor, path, progress, ct));
-        await ExportedAsync(path, p);
+        if (await RunExportAsync(p, path)) await ExportedAsync(path, p);
     }
 
-    /// <summary>The "Exported" window, as designed: the file, its size, and Show in folder, Play, Export a guide too, Done.</summary>
+    private Window? _exporting;
+    private readonly Button _exportPill = new() { IsVisible = false };
+    private void ShowExporting(Window w) { _exportPill.IsVisible = false; if (!w.IsVisible) w.Show(_main); w.Activate(); }
+
+    /// <summary>
+    /// The export window, as designed: a picture of the video, the bar, the time left, Cancel export and Hide. It doesn't
+    /// block the editor: the export works from a copy of the edit taken when it started, so changes made now aren't in it.
+    /// Hide leaves "Exporting 64%" in the top bar to bring it back. Returns false if cancelled.
+    /// </summary>
+    private async Task<bool> RunExportAsync(RecordingProject p, string path)
+    {
+        using var stop = new CancellationTokenSource();
+        var picture = new Image { Stretch = Stretch.UniformToFill };
+        var frame = new Border { Height = 140, CornerRadius = new CornerRadius(10), ClipToBounds = true, Background = AppTheme.Border, Child = picture };
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 8 };
+        var done = Ui.Text("Starting…", 13, color: Ui.Dim); var left = Ui.Text("", 13, color: Ui.Dim);
+        done.FontFeatures = left.FontFeatures = Ui.Digits;
+        var line = new DockPanel { Children = { left, done } }; DockPanel.SetDock(left, Dock.Right);
+        var cancel = new Button { Content = "Cancel export" };
+        var hide = new Button { Content = "Hide", Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        var finished = false;
+        var w = new Window { Title = "Exporting", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false };
+        w.Content = new Border
+        {
+            Padding = new Thickness(24), Width = 440,
+            Child = Dialogs.Spaced(Ui.Text("Exporting…", 19, true), frame, new StackPanel { Spacing = 8, Children = { bar, line } },
+                Ui.Text("You can keep editing. Changes made now won’t be in this export.", 13, color: Ui.Faint), Dialogs.Right(cancel, hide)),
+        };
+        void Hide() { w.Hide(); _exportPill.IsVisible = true; }
+        hide.Click += (_, _) => Hide();
+        w.Closing += (_, e) => { if (!finished) { e.Cancel = true; Hide(); } };
+        cancel.Click += (_, _) => { done.Text = "Cancelling…"; stop.Cancel(); };
+        _exportPill.Content = Ui.IconText(Icons.Share, "Exporting…");
+        _exportPill.Click -= PillClick; _exportPill.Click += PillClick;
+        ToolTip.SetTip(_exportPill, "Show the export");
+        _exporting = w;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var progress = new Progress<double>(v =>
+        {
+            if (stop.IsCancellationRequested) return;
+            bar.Value = v;
+            done.Text = $"{v * 100:0}%";
+            var l = v > 0.03 ? TimeSpan.FromSeconds(clock.Elapsed.TotalSeconds * (1 - v) / v) : (TimeSpan?)null;
+            left.Text = l is { } t ? $"About {(t.TotalSeconds < 60 ? $"{Math.Max(1, Math.Ceiling(t.TotalSeconds))} s" : $"{Math.Ceiling(t.TotalMinutes)} min")} left" : "";
+            _exportPill.Content = Ui.IconText(Icons.Share, $"Exporting {v * 100:0}%");
+        });
+        w.Show(_main);
+        var at = _player.Position;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var png = await Exporter.ScreenshotAsync(p, _file, _cursor, at, ct: stop.Token);
+                await Dispatcher.UIThread.InvokeAsync(() => picture.Source = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(png)));
+            }
+            catch (Exception) { }  // the picture is only decoration
+        });
+        try { await Task.Run(() => Exporter.ExportAsync(p, _file, _cursor, path, progress, stop.Token)); return true; }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { Toast("Export cancelled."); return false; }
+        finally { finished = true; _exporting = null; _exportPill.IsVisible = false; w.Close(); }
+    }
+    private void PillClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) { if (_exporting is { } w) ShowExporting(w); }
+
+    /// <summary>Puts the file itself on the clipboard, so it can be pasted into a folder, a chat or an email.</summary>
+    private async Task CopyFileAsync(string path)
+    {
+        var copied = FileClipboard.Available ? await Task.Run(() => FileClipboard.Copy(path)) : await CopyWithAvaloniaAsync(path);
+        if (copied) Toast($"Copied {Path.GetFileName(path)}. Paste it into a folder, chat or email.");
+        else throw new IOException("Couldn’t put the file on the clipboard. Use Show in folder and copy it from there.");
+    }
+    private async Task<bool> CopyWithAvaloniaAsync(string path)
+    {
+        if ((TopLevel.GetTopLevel(this) ?? _main) is not { Clipboard: { } clipboard } top) return false;
+        var item = new DataTransferItem();
+        if (await top.StorageProvider.TryGetFileFromPathAsync(path) is { } file) item.SetFile(file);
+        item.SetText(path);
+        var data = new DataTransfer(); data.Add(item);
+        await clipboard.SetDataAsync(data);
+        return true;
+    }
+
+    /// <summary>The "Exported" window, as designed: the file with a picture, Show in folder, Play, Copy file, Export a guide too, and Done.</summary>
     private async Task ExportedAsync(string path, RecordingProject p)
     {
         var w = new Window { Title = "Exported", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var info = new FileInfo(path);
         var height = p.Export.Height == 0 ? p.Height : p.Export.Height;
-        var details = $"{(info.Exists ? info.Length / 1048576.0 : 0):0.#} MB · {height}p · {TimeText.Format(Timeline.OutputDuration(p))}";
-        var folder = Ui.Button("Show in folder", () => Open(Path.GetDirectoryName(path)! + Path.DirectorySeparatorChar)).With(Icons.Folder);
-        var play = Ui.Button("Play", () => Open(path)).With(Icons.Play);
-        var guide = Ui.Button("Export a guide too", async () => { w.Close(); await GuideAsync(); });
-        var done = new Button { Content = "Done", IsDefault = true, IsCancel = true }.Primary();
-        done.Click += (_, _) => w.Close();
-        var footer = new DockPanel { Children = { Dialogs.Right(done), guide } };
-        DockPanel.SetDock(footer.Children[0], Dock.Right);
+        var bytes = info.Exists ? info.Length : 0;
+        var details = $"{(bytes < 1048576 ? $"{Math.Max(1, bytes / 1024)} KB" : $"{bytes / 1048576.0:0.#} MB")} · {height}p · {TimeText.Format(Timeline.OutputDuration(p))}";
+        var picture = new Image { Stretch = Stretch.UniformToFill };
+        var name = Ui.Text(Path.GetFileName(path), 14, true); name.TextTrimming = TextTrimming.CharacterEllipsis;
+        var file = new Border
+        {
+            Padding = new Thickness(12), CornerRadius = new CornerRadius(12), Background = AppTheme.Surface1, BorderBrush = AppTheme.Border, BorderThickness = new Thickness(1),
+            Child = new DockPanel { Children = { new Border { Width = 96, Height = 54, CornerRadius = new CornerRadius(6), ClipToBounds = true, Background = AppTheme.Border, Margin = new Thickness(0, 0, 12, 0), Child = picture },
+                new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { name, Ui.Text(details, 13, color: Ui.Dim) } } } },
+        };
+        DockPanel.SetDock(((DockPanel)file.Child).Children[0], Dock.Left);
+        Button Tile(Button b) { b.Height = 48; b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Center; return b; }
+        var folder = Tile(Ui.Button("Show in folder", () => Open(Path.GetDirectoryName(path)! + Path.DirectorySeparatorChar)).With(Icons.Folder)).Primary();
+        var play = Tile(Ui.Button("Play", () => Open(path)).With(Icons.Play));
+        var copy = Tile(Ui.Button("Copy file", () => CopyFileAsync(path)).With(Icons.Copy));
+        var guide = Tile(Ui.Button("Export a guide too", async () => { w.Close(); await GuideAsync(); }).With(Icons.Guide));
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,*"), RowDefinitions = new RowDefinitions("Auto,8,Auto") };
+        void Put(Control c, int r, int col) { Grid.SetRow(c, r); Grid.SetColumn(c, col); grid.Children.Add(c); }
+        Put(folder, 0, 0); Put(play, 0, 2); Put(copy, 2, 0); Put(guide, 2, 2);
+        var close = new Button { Content = "Done", IsDefault = true, IsCancel = true, Background = Brushes.Transparent, BorderThickness = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, _) => w.Close();
         w.Content = new Border
         {
-            Padding = new Thickness(24), Width = 460,
-            Child = Dialogs.Spaced(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { Ui.Icon(Icons.Check, 22, Ui.Accent), Ui.Text("Exported", 19, true) } },
-                Ui.Text(Path.GetFileName(path), 15, true), Ui.Text(details, 13, color: Ui.Dim), new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { folder, play } }, footer),
+            Padding = new Thickness(24), Width = 440,
+            Child = Dialogs.Spaced(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { Ui.Icon(Icons.Check, 22, Ui.Accent), Ui.Text("Exported", 19, true) } }, file, grid, close),
         };
+        var at = _player.Position;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var png = await Exporter.ScreenshotAsync(p, _file, _cursor, at);
+                await Dispatcher.UIThread.InvokeAsync(() => picture.Source = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(png)));
+            }
+            catch (Exception) { }
+        });
         await w.ShowDialog(_main);
     }
 
