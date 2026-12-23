@@ -108,10 +108,18 @@ internal sealed class FindView : UserControl
         DockPanel.SetDock(time, Dock.Left); row.Children.Add(time);
         if (line is not null)
         {
-            var covered = _edit.Current.Events.OfType<AnnotationEvent>().Any(a => a.IsRedaction && a.Start <= line.Start && a.End >= line.End && a.X <= line.X && a.Y <= line.Y && a.X + a.Width >= line.X + line.Width && a.Y + a.Height >= line.Y + line.Height);
+            var mid = line.Start + (line.End - line.Start) / 2; // a cover that follows the text is wherever its path has it then
+            var covered = _edit.Current.Events.OfType<AnnotationEvent>().Where(a => a.IsRedaction && a.Start <= line.Start && a.End >= line.End).Select(a => a.At(mid))
+                .Any(a => a.X <= line.X + 0.002 && a.Y <= line.Y + 0.002 && a.X + a.Width >= line.X + line.Width - 0.002 && a.Y + a.Height >= line.Y + line.Height - 0.002);
             var cover = new Button { Content = covered ? "Covered" : "Cover", IsEnabled = !covered, Classes = { "small" }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
             ToolTip.SetTip(cover, "Hide this line for as long as it’s on screen");
-            cover.Click += (_, _) => { Cover(line); Refresh(); };
+            cover.Click += async (_, _) =>
+            {
+                cover.IsEnabled = false; cover.Content = "Covering…";
+                try { await CoverAsync(line); }
+                catch (Exception e) when (e is not OperationCanceledException) { await Dialogs.Message(this, "Couldn’t cover that line", e.Message); }
+                Refresh();
+            };
             DockPanel.SetDock(cover, Dock.Right); row.Children.Add(cover);
         }
         if (cut)
@@ -131,18 +139,11 @@ internal sealed class FindView : UserControl
 
     private (TimeSpan, string)? _chosen;
 
-    private void Cover(ScreenLine l)
+    /// <summary>Covers a line for as long as it's on screen, following it when the page scrolls.</summary>
+    private async Task CoverAsync(ScreenLine l)
     {
         var p = _edit.Current;
-        var spare = l.Height * 0.3;
-        var mask = new AnnotationEvent
-        {
-            Shape = AnnotationShape.Mask, Color = "#1F2937", Animate = false, Text = "Text on screen",
-            X = Math.Max(0, l.X - spare * p.Height / Math.Max(1, p.Width)), Y = Math.Max(0, l.Y - spare), Width = Math.Min(1, l.Width + 2 * spare * p.Height / Math.Max(1, p.Width)), Height = Math.Min(1, l.Height + 2 * spare),
-            // From the look before to the look after, as the private-details check does.
-            Start = l.Start - TimeSpan.FromSeconds(1) < TimeSpan.Zero ? TimeSpan.Zero : l.Start - TimeSpan.FromSeconds(1),
-        };
-        var end = l.End > p.Duration ? p.Duration : l.End;
-        _edit.Apply(p with { Events = [.. p.Events, mask with { Duration = end - mask.Start }] });
+        var mask = await PrivateText.CoverLineAsync(_file, p, _screen ?? [l], l);
+        _edit.Apply(_edit.Current with { Events = [.. _edit.Current.Events, mask] });
     }
 }

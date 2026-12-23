@@ -170,7 +170,9 @@ public sealed class MainWindow : Window
             var go = await Dispatcher.UIThread.InvokeAsync(async () =>
             {
                 WindowState = WindowState.Minimized;
-                if (!await Countdown.RunAsync(this, options, AppSettings.Current.Countdown)) return false;
+                var outline = RegionOutline.Show(this, options);
+                if (!await Countdown.RunAsync(this, options, AppSettings.Current.Countdown)) { outline?.Close(); return false; }
+                outline?.CloseAfter(TimeSpan.FromSeconds(2));
                 _bar = new RecorderBar(this, options);
                 _bar.Show(); Trace.Mark("bar shown");
                 return true;

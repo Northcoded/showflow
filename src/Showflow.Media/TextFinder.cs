@@ -365,6 +365,65 @@ public static partial class PrivateText
         return d[a.Length, b.Length] <= 2;
     }
 
+    /// <summary>
+    /// The lines in <paramref name="all"/> that are the same text as <paramref name="chosen"/> just before and after it:
+    /// where it was before the page scrolled, and where it went. Each step takes the nearest sighting that starts within
+    /// two seconds, so the same words elsewhere on screen don't join in.
+    /// </summary>
+    public static List<ScreenLine> Track(IReadOnlyList<ScreenLine> all, ScreenLine chosen)
+    {
+        var key = ScreenIndex.Key(chosen.Text);
+        var same = all.Where(l => l != chosen && SameText(ScreenIndex.Key(l.Text), key)).ToList();
+        var gap = TimeSpan.FromSeconds(2);
+        static double Distance(ScreenLine a, ScreenLine b) => Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y);
+        var track = new List<ScreenLine> { chosen };
+        for (var at = chosen; ;)
+        {
+            var next = same.Where(l => l.Start > at.Start && l.Start <= at.End + gap && !track.Contains(l)).OrderBy(l => Distance(l, at)).FirstOrDefault();
+            if (next is null) break;
+            track.Add(next); at = next;
+        }
+        for (var at = chosen; ;)
+        {
+            var before = same.Where(l => l.Start < at.Start && l.End >= at.Start - gap && !track.Contains(l)).OrderBy(l => Distance(l, at)).FirstOrDefault();
+            if (before is null) break;
+            track.Insert(0, before); at = before;
+        }
+        return track;
+    }
+
+    /// <summary>
+    /// A cover for a line found with Find, kept on it while the page scrolls: its sightings before and after are joined
+    /// (<see cref="Track"/>) and, if anything moves, followed frame by frame like the private-details covers.
+    /// </summary>
+    public static async Task<AnnotationEvent> CoverLineAsync(string file, RecordingProject p, IReadOnlyList<ScreenLine> all, ScreenLine chosen, CancellationToken ct = default)
+    {
+        var track = Track(all, chosen);
+        double w = Median(track.Select(l => l.Width)), h = Median(track.Select(l => l.Height));
+        // A little spare all round, the same height-based amount across and down.
+        var spareY = h * 0.3; var spareX = spareY * p.Height / Math.Max(1, p.Width);
+        var start = track[0].Start - TimeSpan.FromSeconds(1); if (start < TimeSpan.Zero) start = TimeSpan.Zero;
+        var end = track.Max(l => l.End); if (end > p.Duration) end = p.Duration;
+        var cover = new AnnotationEvent
+        {
+            Shape = AnnotationShape.Mask, Color = "#1F2937", Animate = false, Text = "Text on screen",
+            X = Math.Max(0, chosen.X - spareX), Y = Math.Max(0, chosen.Y - spareY), Width = Math.Min(1, w + 2 * spareX), Height = Math.Min(1, h + 2 * spareY),
+            Start = start, Duration = end - start,
+        };
+        var moved = track.Any(l => Math.Abs(l.X - track[0].X) > 0.004 || Math.Abs(l.Y - track[0].Y) > 0.004);
+        if (!moved && !await MovesAsync(file, p, start, end, ct))
+            return cover with { X = Math.Max(0, track[0].X - spareX), Y = Math.Max(0, track[0].Y - spareY) };
+        // A line runs from its first look to one look past its last, so it was last seen a look before its end.
+        var every = all.Select(l => l.End - l.Start).Where(d => d > TimeSpan.Zero).DefaultIfEmpty(TimeSpan.FromSeconds(1)).Min();
+        var anchors = track.SelectMany(l => l.End - every > l.Start
+            ? new[] { new MotionTracker.Anchor(l.Start, l.X, l.Y), new MotionTracker.Anchor(l.End - every, l.X, l.Y) }
+            : new[] { new MotionTracker.Anchor(l.Start, l.X, l.Y) }).ToList();
+        var path = await MotionTracker.FollowAsync(file, p, start, end, w, h, anchors, ct);
+        if (path.Count < 2) return cover;
+        var padded = path.Select(q => q with { X = Math.Max(0, q.X - spareX), Y = Math.Max(0, q.Y - spareY), W = q.W > 0 ? q.W + 2 * spareX : 0, H = q.H > 0 ? q.H + 2 * spareY : 0 }).ToList();
+        return cover with { X = padded[0].X, Y = padded[0].Y, Path = padded };
+    }
+
     /// <summary>Whether anything on screen changes between two moments, checked at the start, middle and end.</summary>
     private static async Task<bool> MovesAsync(string file, RecordingProject p, TimeSpan from, TimeSpan to, CancellationToken ct)
     {
