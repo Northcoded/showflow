@@ -29,6 +29,10 @@ public sealed record AppSettings
     /// <summary>Days a recording stays in the Trash; 0 means until you empty it.</summary>
     public int TrashDays { get; init; } = 30;
     public bool CheckForUpdates { get; init; } = true;
+    /// <summary>When Showflow last asked GitHub for a newer version, so it asks at most once a day.</summary>
+    public DateTime? LastUpdateCheck { get; init; }
+    /// <summary>A version you chose to skip: not offered again (newer ones are).</summary>
+    public string? SkippedUpdate { get; init; }
     /// <summary>System, On or Off.</summary>
     public string ReduceMotion { get; init; } = "System";
     public bool HighContrast { get; init; }

@@ -74,6 +74,7 @@ public sealed class MainWindow : Window
             }
             await Store.EmptyOlderThanAsync(AppSettings.Current.TrashDays);
             await _home.RefreshAsync();
+            _ = UpdateWindow.CheckQuietlyAsync(this);
         };
         Closing += async (_, e) =>
         {

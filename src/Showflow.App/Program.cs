@@ -18,6 +18,7 @@ internal static class Program
         if (args.Contains(GlobalShortcut.ToggleArgument) && GlobalShortcut.Tell("toggle")) return 0;
         if (args.Contains("--pause-recording") && GlobalShortcut.Tell("pause")) return 0;
         if (args.Contains("--region-recording") && GlobalShortcut.Tell("region")) return 0;
+        Updates.AfterUpdate(args);
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

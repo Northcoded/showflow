@@ -21,4 +21,7 @@
   <ItemGroup Condition="'$(BundledTools)' != ''">
     <EmbeddedResource Include="$(BundledTools)/*.gz" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Showflow.Tests" />
+  </ItemGroup>
 </Project>

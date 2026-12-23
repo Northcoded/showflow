@@ -23,6 +23,18 @@ public static class Exporter
     public static async Task ExportAsync(RecordingProject p, string source, IReadOnlyList<CursorSample>? cursor, string destination,
         IProgress<double>? progress = null, CancellationToken ct = default)
     {
+        Interlocked.Increment(ref _active);
+        try { await ExportWithFallbackAsync(p, source, cursor, destination, progress, ct); }
+        finally { Interlocked.Decrement(ref _active); }
+    }
+
+    private static int _active;
+    /// <summary>Whether an export is running (an update waits for it before restarting).</summary>
+    public static bool Busy => Volatile.Read(ref _active) > 0;
+
+    private static async Task ExportWithFallbackAsync(RecordingProject p, string source, IReadOnlyList<CursorSample>? cursor, string destination,
+        IProgress<double>? progress, CancellationToken ct)
+    {
         var gpu = p.Export.HardwareEncoding && p.Export.Format == ExportFormat.Mp4 && await HardwareEncoder.FindAsync(ct) is not null;
         try { await ExportOnceAsync(p, source, cursor, destination, progress, ct); }
         catch (MediaException) when (gpu && !ct.IsCancellationRequested)

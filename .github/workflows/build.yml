@@ -128,14 +128,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
       - uses: actions/download-artifact@v6
         with: { merge-multiple: true, path: dist }
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # What's new: the commits since the last release. Showflow's update window shows this.
+          previous=$(gh release list --limit 1 --json tagName -q '.[0].tagName' || true)
+          { echo "## What's new"; if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/$previous" >/dev/null; then git log --no-merges --format='- %s' "$previous..$GITHUB_SHA"; else git log --no-merges -5 --format='- %s' "$GITHUB_SHA"; fi; echo; } > notes.md
+          git fetch --tags --quiet || true
           printf '%s\n' 'Both files passed the automatic record, edit and export test before being published.' '' \
             '- **Windows:** Showflow.exe. It is not signed, so Windows may warn the first time.' \
             '- **Linux:** Showflow.AppImage. Make it executable, then open it.' '' \
-            'See BACKLOG.md for what is tested, what still needs trying on real hardware, and what is not there yet.' > notes.md
+            'See BACKLOG.md for what is tested, what still needs trying on real hardware, and what is not there yet.' >> notes.md
           gh release create "poc-${GITHUB_RUN_NUMBER}" dist/Showflow.exe dist/Showflow.AppImage --target "$GITHUB_SHA" --prerelease --title "Showflow proof of concept ${GITHUB_RUN_NUMBER}" --notes-file notes.md

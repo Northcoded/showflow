@@ -162,17 +162,26 @@ internal sealed class SettingsWindow : Window
 
         var trash = Choose([(7, "7 days"), (30, "30 days"), (90, "90 days"), (0, "Never")], s.TrashDays, d => AppSettings.Change(x => x with { TrashDays = d }));
 
-        var updateNote = (Updates.Version.StartsWith("poc-") ? $"You have {Updates.Version}." : "This is a development build.") + " Showflow never updates without asking.";
+        var updateNote = (Updates.Version.StartsWith("poc-") ? $"You have {Updates.Version}." : "This is a development build.") + " Checks once a day; Showflow asks before updating.";
         var updateState = new TextBlock { FontSize = 12, Foreground = AppTheme.Text3, Text = updateNote, TextWrapping = TextWrapping.Wrap };
-        var check = Ui.Button("Check now", async () =>
+        Updates.Release? found = null;
+        Button? check = null;
+        check = Ui.Button("Check now", async () =>
         {
+            if (found is { } ready) { await UpdateWindow.ShowAsync(_main, ready); return; }
             updateState.Text = "Checking…";
-            try { updateState.Text = await Updates.NewerAsync() is { } r ? $"{r.Title} is out. Download it from the releases page." : $"You have the newest version ({Updates.Version})."; }
+            try
+            {
+                found = await Updates.NewerAsync();
+                AppSettings.Change(x => x with { LastUpdateCheck = DateTime.UtcNow });
+                if (found is { } r) { updateState.Text = $"{r.Tag} is out."; check!.Content = $"Update to {r.Tag}…"; check.Classes.Remove("ghost"); check.Classes.Add("primary"); }
+                else updateState.Text = Updates.Number(Updates.Version) == 0 ? "This is a development build, so there’s nothing to update." : $"You have the newest version ({Updates.Version}).";
+            }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { updateState.Text = "Couldn’t reach GitHub. Try again when you’re online."; }
         });
         check.Classes.Add("ghost");
-        var auto = Toggle("Tell me when a new version is out", s.CheckForUpdates, v => AppSettings.Change(x => x with { CheckForUpdates = v }));
-        var updates = new DockPanel { Children = { Ui.Row(check, auto), new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = "Tell me when a new version is out" }, updateState } } } };
+        var auto = Toggle("Check for updates", s.CheckForUpdates, v => AppSettings.Change(x => x with { CheckForUpdates = v }));
+        var updates = new DockPanel { Children = { Ui.Row(check, auto), new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = "Check for updates" }, updateState } } } };
         DockPanel.SetDock(updates.Children[0], Dock.Right);
 
         return Page("General", null,
