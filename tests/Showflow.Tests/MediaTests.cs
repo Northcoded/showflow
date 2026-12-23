@@ -167,3 +167,47 @@ public class MicLevelTests
         Assert.True(Showflow.Media.Capture.MicLevel.FromPeak(0.003) < Showflow.Media.Capture.MicLevel.Silence); // about −50 dB counts as silence
     }
 }
+
+public class SharpenTests
+{
+    /// <summary>The fast sharpen matches Skia's 3×3 convolution with the same kernel, away from the picture's edge (within 4 of 255: the amount is kept in 64ths).</summary>
+    [Theory]
+    [InlineData(0.1f)]
+    [InlineData(0.32f)]
+    public void MatchesSkiasConvolution(float a)
+    {
+        var info = new SkiaSharp.SKImageInfo(301, 97, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
+        using var source = new SkiaSharp.SKBitmap(info);
+        using (var c = new SkiaSharp.SKCanvas(source))
+        {
+            c.Clear(new SkiaSharp.SKColor(245, 240, 230));
+            using var ink = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(20, 60, 160), TextSize = 22, IsAntialias = true };
+            c.DrawText("Approve the quote, then send", 6, 40, ink);
+            using var red = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.Red, IsAntialias = true };
+            c.DrawCircle(250, 70, 18, red);
+        }
+        using var mine = new SkiaSharp.SKBitmap(info);
+        Compositor.Sharpen(source, mine, a);
+        using var theirs = new SkiaSharp.SKBitmap(info);
+        using (var c = new SkiaSharp.SKCanvas(theirs))
+        using (var paint = new SkiaSharp.SKPaint { ImageFilter = SkiaSharp.SKImageFilter.CreateMatrixConvolution(new SkiaSharp.SKSizeI(3, 3), [0, -a, 0, -a, 1 + 4 * a, -a, 0, -a, 0], 1, 0, new SkiaSharp.SKPointI(1, 1), SkiaSharp.SKShaderTileMode.Clamp, false) })
+            c.DrawBitmap(source, 0, 0, paint);
+        var worst = 0; var changed = 0; var mineOff = 0; var skiaOff = 0;
+        for (var y = 1; y < info.Height - 1; y++)
+            for (var x = 1; x < info.Width - 2; x++)
+            {
+                SkiaSharp.SKColor p = mine.GetPixel(x, y), q = theirs.GetPixel(x, y), s = source.GetPixel(x, y);
+                worst = Math.Max(worst, Math.Max(Math.Abs(p.Red - q.Red), Math.Max(Math.Abs(p.Green - q.Green), Math.Abs(p.Blue - q.Blue))));
+                if (p != s) changed++;
+                int Ref(Func<SkiaSharp.SKColor, byte> ch) => Math.Clamp((int)Math.Round(ch(source.GetPixel(x, y)) * (1 + 4 * a) - a * (ch(source.GetPixel(x - 1, y)) + ch(source.GetPixel(x + 1, y)) + ch(source.GetPixel(x, y - 1)) + ch(source.GetPixel(x, y + 1)))), 0, 255);
+                foreach (var f in new Func<SkiaSharp.SKColor, byte>[] { z => z.Red, z => z.Green, z => z.Blue })
+                {
+                    mineOff = Math.Max(mineOff, Math.Abs(f(p) - Ref(f)));
+                    skiaOff = Math.Max(skiaOff, Math.Abs(f(q) - Ref(f)));
+                }
+                Assert.Equal(255, p.Alpha);
+            }
+        Assert.True(worst <= 4, $"differs by up to {worst}; against plain sums {mineOff} (mine), {skiaOff} (Skia)");
+        Assert.True(changed > 500, "it sharpened something");
+    }
+}

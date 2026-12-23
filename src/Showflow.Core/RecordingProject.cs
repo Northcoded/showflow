@@ -81,7 +81,8 @@ public sealed record ExportSettings
     public ExportQuality Quality { get; init; } = ExportQuality.Balanced;
     /// <summary>Output height, or 0 for the recording's own size.</summary>
     public int Height { get; init; }
-    public bool HardwareEncoding { get; init; }
+    /// <summary>Encode on the graphics card when one works: several times faster. Falls back to the processor on its own.</summary>
+    public bool HardwareEncoding { get; init; } = true;
     /// <summary>Writes a subtitle file (.srt) next to the video.</summary>
     public bool SubtitleFile { get; init; }
 }

@@ -51,14 +51,10 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
             return;
         }
         var box = Framing.Content(project, width, height);
-        DrawBackdrop(canvas, width, height);
         var rect = SKRect.Create((float)box.X, (float)box.Y, (float)box.Width, (float)box.Height);
         var round = project.Frame.Backdrop == Backdrop.None ? 0 : (float)(Math.Clamp(project.Frame.Corners, 0, 0.1) * Math.Min(width, height));
-        if (project.Frame.Shadow && project.Frame.Backdrop != Backdrop.None)
-        {
-            using var shadow = new SKPaint { IsAntialias = true, Color = SKColors.Black.WithAlpha(110), MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, height * 0.018f) };
-            canvas.DrawRoundRect(SKRect.Create(rect.Left, rect.Top + height * 0.012f, rect.Width, rect.Height), round, round, shadow);
-        }
+        // The backdrop and shadow never change, so they're drawn once and copied: the shadow's blur is the slowest part.
+        canvas.DrawImage(Underlay(width, height, rect, round), 0, 0);
         canvas.Save();
         canvas.ClipRoundRect(new SKRoundRect(rect, round), antialias: true);
         canvas.Translate(rect.Left, rect.Top);
@@ -66,6 +62,29 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         canvas.Restore();
         if (camera is not null && CameraFeed.Place(project, box.X, box.Y, box.Width, box.Height, t) is { } bubble) CameraFeed.Draw(canvas, project, camera, bubble);
         DrawCaptions(canvas, width, height, t);
+    }
+
+    private readonly object _underLock = new();
+    private SKImage? _under;
+
+    /// <summary>The backdrop with the shadow on it, at this size, made the first time it's needed.</summary>
+    private SKImage Underlay(int width, int height, SKRect rect, float round)
+    {
+        lock (_underLock)
+        {
+            if (_under is { } u && u.Width == width && u.Height == height) return u;
+            using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+            var canvas = surface.Canvas;
+            DrawBackdrop(canvas, width, height);
+            if (project.Frame.Shadow && project.Frame.Backdrop != Backdrop.None)
+            {
+                using var shadow = new SKPaint { IsAntialias = true, Color = SKColors.Black.WithAlpha(110), MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, height * 0.018f) };
+                canvas.DrawRoundRect(SKRect.Create(rect.Left, rect.Top + height * 0.012f, rect.Width, rect.Height), round, round, shadow);
+            }
+            canvas.Flush();
+            // The old one isn't disposed here: another thread could still be drawing it. Skia frees it when it's collected.
+            return _under = surface.Snapshot().ToRasterImage(true);
+        }
     }
 
     private void DrawBackdrop(SKCanvas canvas, int width, int height)
@@ -176,7 +195,9 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         var enlarge = width * view.Scale / source.Width;
         if (enlarge <= 1.01)
         {
-            using var shrink = new SKPaint { FilterQuality = Math.Abs(enlarge - 1) < 0.01 && view.IsFull ? SKFilterQuality.None : SKFilterQuality.Medium, BlendMode = SKBlendMode.Src };
+            // Down to half size, smooth (bilinear) sampling looks the same as mipmaps and skips building them every frame.
+            var quality = Math.Abs(enlarge - 1) < 0.01 && view.IsFull ? SKFilterQuality.None : enlarge >= 0.5 ? SKFilterQuality.Low : SKFilterQuality.Medium;
+            using var shrink = new SKPaint { FilterQuality = quality, BlendMode = SKBlendMode.Src };
             canvas.DrawBitmap(source, full, shrink);
             return;
         }
@@ -187,9 +208,72 @@ public sealed class Compositor(RecordingProject project, IReadOnlyList<CursorSam
         canvas.SetMatrix(start); // the place the picture goes, without the camera (which the visible part already accounts for)
         var sharpen = Sharpening(enlarge);
         using var paint = new SKPaint { FilterQuality = SKFilterQuality.High, BlendMode = SKBlendMode.Src };
-        if (sharpen > 0) paint.ImageFilter = SKImageFilter.CreateMatrixConvolution(new SKSizeI(3, 3), Kernel(sharpen), 1, 0, new SKPointI(1, 1), SKMatrixConvolutionTileMode.Clamp, false);
-        canvas.DrawBitmap(source, visible, new SKRect(0, 0, width, height), paint);
+        if (sharpen <= 0) canvas.DrawBitmap(source, visible, new SKRect(0, 0, width, height), paint);
+        else
+        {
+            // Enlarged, then sharpened here rather than with Skia's convolution filter, which took longer than the
+            // enlarging itself. Same kernel; the picture's own edges are left as they are.
+            var (scaled, sharp) = Scratch(width, height);
+            using (var c = new SKCanvas(scaled)) c.DrawBitmap(source, visible, new SKRect(0, 0, width, height), paint);
+            Sharpen(scaled, sharp, sharpen);
+            using var copy = new SKPaint { BlendMode = SKBlendMode.Src };
+            canvas.DrawBitmap(sharp, new SKRect(0, 0, width, height), copy);
+        }
         canvas.Restore();
+    }
+
+    [ThreadStatic] private static SKBitmap? _scaled, _sharp;
+    private static (SKBitmap, SKBitmap) Scratch(int width, int height)
+    {
+        if (_scaled is null || _scaled.Width != width || _scaled.Height != height)
+        {
+            _scaled?.Dispose(); _sharp?.Dispose();
+            var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            _scaled = new SKBitmap(info); _sharp = new SKBitmap(info);
+        }
+        return (_scaled, _sharp!);
+    }
+
+    /// <summary>
+    /// The 3×3 sharpening kernel (centre 1 + 4a, the four sides −a), on whole rows at once. Fixed point in 64ths;
+    /// the picture is opaque, so alpha comes out 255 by the same sum. The outermost pixels are copied as they are.
+    /// </summary>
+    public static unsafe void Sharpen(SKBitmap from, SKBitmap to, float amount)
+    {
+        int w = from.Width, h = from.Height, row = from.RowBytes;
+        var k = (ushort)Math.Clamp(Math.Round(amount * 64), 0, 40);
+        var src = (byte*)from.GetPixels(); var dst = (byte*)to.GetPixels();
+        Buffer.MemoryCopy(src, dst, (long)row * h, (long)row * h);
+        if (k == 0 || w < 3 || h < 3) return;
+        var n = System.Numerics.Vector<byte>.Count;
+        var centre = new System.Numerics.Vector<ushort>((ushort)(64 + 4 * k)); var side = new System.Numerics.Vector<ushort>(k);
+        var half = new System.Numerics.Vector<ushort>(32); var top = new System.Numerics.Vector<ushort>(255 << 6);
+        var end = w * 4 - 4 - n; // the last vector stops a pixel short of the right edge
+        if (end < 4) return;
+        for (var y = 1; y < h - 1; y++)
+        {
+            byte* up = src + (y - 1) * row, here = src + y * row, down = src + (y + 1) * row, o = dst + y * row;
+            for (var x = 4; ; x += n)
+            {
+                if (x > end) { if (x - n == end) break; x = end; } // one more, overlapping, so the right-hand pixels are done too
+                var c = System.Runtime.CompilerServices.Unsafe.ReadUnaligned<System.Numerics.Vector<byte>>(here + x);
+                var l = System.Runtime.CompilerServices.Unsafe.ReadUnaligned<System.Numerics.Vector<byte>>(here + x - 4);
+                var r = System.Runtime.CompilerServices.Unsafe.ReadUnaligned<System.Numerics.Vector<byte>>(here + x + 4);
+                var u = System.Runtime.CompilerServices.Unsafe.ReadUnaligned<System.Numerics.Vector<byte>>(up + x);
+                var d = System.Runtime.CompilerServices.Unsafe.ReadUnaligned<System.Numerics.Vector<byte>>(down + x);
+                System.Numerics.Vector.Widen(c, out var c0, out var c1);
+                System.Numerics.Vector.Widen(l, out var l0, out var l1);
+                System.Numerics.Vector.Widen(r, out var r0, out var r1);
+                System.Numerics.Vector.Widen(u, out var u0, out var u1);
+                System.Numerics.Vector.Widen(d, out var d0, out var d1);
+                var p0 = c0 * centre; var m0 = (l0 + r0 + u0 + d0) * side;
+                var p1 = c1 * centre; var m1 = (l1 + r1 + u1 + d1) * side;
+                // Below zero is black, above 255 is white.
+                var v0 = (System.Numerics.Vector.Min(p0 - System.Numerics.Vector.Min(p0, m0), top) + half) >> 6;
+                var v1 = (System.Numerics.Vector.Min(p1 - System.Numerics.Vector.Min(p1, m1), top) + half) >> 6;
+                System.Runtime.CompilerServices.Unsafe.WriteUnaligned(o + x, System.Numerics.Vector.Narrow(System.Numerics.Vector.Min(v0, new System.Numerics.Vector<ushort>(255)), System.Numerics.Vector.Min(v1, new System.Numerics.Vector<ushort>(255))));
+            }
+        }
     }
 
     /// <summary>No sharpening at 1×, rising to a gentle amount by 2× and more; never strong enough to ring.</summary>

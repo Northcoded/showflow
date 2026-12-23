@@ -16,9 +16,24 @@ public static class Exporter
 
     private sealed record Section(Clip Clip, int Frames);
 
-    /// <summary>Renders the finished video. The recording is only ever read.</summary>
+    /// <summary>
+    /// Renders the finished video. The recording is only ever read. If the graphics card's encoder fails partway (a
+    /// driver can pass the quick test and still give up), it's done again on the processor.
+    /// </summary>
     public static async Task ExportAsync(RecordingProject p, string source, IReadOnlyList<CursorSample>? cursor, string destination,
         IProgress<double>? progress = null, CancellationToken ct = default)
+    {
+        var gpu = p.Export.HardwareEncoding && p.Export.Format == ExportFormat.Mp4 && await HardwareEncoder.FindAsync(ct) is not null;
+        try { await ExportOnceAsync(p, source, cursor, destination, progress, ct); }
+        catch (MediaException) when (gpu && !ct.IsCancellationRequested)
+        {
+            HardwareEncoder.Failed();
+            await ExportOnceAsync(p with { Export = p.Export with { HardwareEncoding = false } }, source, cursor, destination, progress, ct);
+        }
+    }
+
+    private static async Task ExportOnceAsync(RecordingProject p, string source, IReadOnlyList<CursorSample>? cursor, string destination,
+        IProgress<double>? progress, CancellationToken ct)
     {
         if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
             throw new MediaException("Choose a different file: exporting here would replace the original recording.");
@@ -155,6 +170,9 @@ public static class Exporter
         var compositor = new Compositor(p, cursor, PointerArt.Load(Path.GetDirectoryName(Path.GetFullPath(source))!));
         // Frames are composited on several cores but written in order; the channel bound also bounds memory.
         var queue = Channel.CreateBounded<Task<byte[]>>(Math.Clamp(Environment.ProcessorCount, 2, 8));
+        // Frame buffers are reused: a fresh 8 MB array for every frame, twice, kept the garbage collector busy.
+        var bytes = CameraFeed.FrameBytes(p, p.Width, p.Height);
+        var pool = System.Buffers.ArrayPool<byte>.Create(Math.Max(bytes, width * height * 4) + 1, 32);
         var reader = Task.Run(async () =>
         {
             try
@@ -164,15 +182,22 @@ public static class Exporter
                     using var decoder = Decode(p, source, clip, frames, p.Width, p.Height, fps);
                     await using var kill = ct.Register(() => Kill(decoder));
                     var errors = decoder.StandardError.ReadToEndAsync(CancellationToken.None);
-                    byte[]? last = null;
+                    var ended = false; var kept = false;
+                    var last = new byte[bytes];
                     for (var i = 0; i < frames; i++)
                     {
-                        var raw = new byte[CameraFeed.FrameBytes(p, p.Width, p.Height)];
-                        if (!await ReadFrameAsync(decoder.StandardOutput.BaseStream, raw, ct))
-                            raw = last ?? throw new MediaException("The recording could not be read: " + Summary(await errors));
-                        last = raw;
+                        var raw = pool.Rent(bytes);
+                        if (ended || !await ReadFrameAsync(decoder.StandardOutput.BaseStream, raw.AsMemory(0, bytes), ct))
+                        {
+                            // Past the end of the recording: the last frame again.
+                            // The decoder pads to the end itself (tpad), so this is rare: near the end, repeat the last frame.
+                            if (!kept) throw new MediaException("The recording could not be read: " + Summary(await errors));
+                            ended = true;
+                            Buffer.BlockCopy(last, 0, raw, 0, bytes);
+                        }
+                        else if (frames - i <= 4) { Buffer.BlockCopy(raw, 0, last, 0, bytes); kept = true; } // only near the end can one be needed again
                         var t = clip.Start + TimeSpan.FromSeconds(i * clip.Speed / fps);
-                        await queue.Writer.WriteAsync(Task.Run(() => Compose(compositor, p, raw, p.Width, p.Height, width, height, t), ct), ct);
+                        await queue.Writer.WriteAsync(Task.Run(() => Compose(compositor, p, raw, p.Width, p.Height, width, height, t, pool), ct), ct);
                     }
                     Kill(decoder);
                 }
@@ -183,9 +208,12 @@ public static class Exporter
         try
         {
             var done = 0;
+            var size = width * height * 4;
             await foreach (var frame in queue.Reader.ReadAllAsync(outer))
             {
-                await output.WriteAsync(await frame, outer);
+                var done1 = await frame;
+                await output.WriteAsync(done1.AsMemory(0, size), outer);
+                pool.Return(done1);
                 if (++done % 10 == 0) report(done);
             }
             await output.FlushAsync(outer);
@@ -198,11 +226,12 @@ public static class Exporter
         .. CameraFeed.PictureArgs(p, $"setpts=PTS/{N(clip.Speed)},fps={N(fps)}:start_time=0,tpad=stop=-1:stop_mode=clone", width, height),
         "-frames:v", frames.ToString(), "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"], output: true);
 
-    private static unsafe byte[] Compose(Compositor c, RecordingProject p, byte[] raw, int sw, int sh, int width, int height, TimeSpan t)
+    /// <summary>The finished frame: <paramref name="raw"/> itself when nothing is drawn on it, else a new buffer from <paramref name="pool"/> (and raw goes back).</summary>
+    private static unsafe byte[] Compose(Compositor c, RecordingProject p, byte[] raw, int sw, int sh, int width, int height, TimeSpan t, System.Buffers.ArrayPool<byte> pool)
     {
         if (sw == width && sh == height && c.IsUntouched(t)) return raw;
         using var camera = CameraFeed.Picture(p, raw, sw, sh);
-        var result = new byte[width * height * 4];
+        var result = pool.Rent(width * height * 4);
         fixed (byte* from = raw) fixed (byte* to = result)
         {
             using var bitmap = new SKBitmap();
@@ -211,6 +240,7 @@ public static class Exporter
             c.Draw(surface.Canvas, bitmap, width, height, t, camera: camera);
             surface.Canvas.Flush();
         }
+        pool.Return(raw);
         return result;
     }
 
@@ -274,6 +304,8 @@ public sealed record HardwareEncoder(string Name, string[] Global, Func<ExportQu
 {
     private static Task<HardwareEncoder?>? _found;
     public static Task<HardwareEncoder?> FindAsync(CancellationToken ct = default) => _found ??= SearchAsync();
+    /// <summary>The encoder found gave up on a real export: don't use it again until Showflow restarts.</summary>
+    public static void Failed() => _found = Task.FromResult<HardwareEncoder?>(null);
 
     private static int Q(ExportQuality q) => q switch { ExportQuality.Small => 30, ExportQuality.High => 18, _ => 24 };
     private static async Task<HardwareEncoder?> SearchAsync()
